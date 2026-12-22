@@ -1,0 +1,234 @@
+x-worker-env: &worker-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-scheduler}:${POSTGRES_PASSWORD:-scheduler_pass}@postgres:5432/${POSTGRES_DB:-task_scheduler}
+  REDIS_URL: redis://redis:6379/0
+  CONCURRENCY: ${CONCURRENCY:-8}
+  HEARTBEAT_INTERVAL_SEC: ${HEARTBEAT_INTERVAL_SEC:-5}
+  LEASE_TTL_SEC: ${LEASE_TTL_SEC:-15}
+  WORKER_POLL_INTERVAL_SEC: ${WORKER_POLL_INTERVAL_SEC:-0.05}
+  BASE_BACKOFF_SEC: ${BASE_BACKOFF_SEC:-1.0}
+  MAX_BACKOFF_SEC: ${MAX_BACKOFF_SEC:-60.0}
+  DEFAULT_MAX_RETRIES: ${DEFAULT_MAX_RETRIES:-3}
+  DEFAULT_JOB_TIMEOUT_SEC: ${DEFAULT_JOB_TIMEOUT_SEC:-}
+  ENABLE_TEST_HANDLERS: ${ENABLE_TEST_HANDLERS:-false}
+  ALLOW_PRIVATE_NETWORK_URLS: ${ALLOW_PRIVATE_NETWORK_URLS:-false}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+  REPORTS_DIR: /app/data/reports
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-scheduler@localhost}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tasksched_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-scheduler}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scheduler_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-task_scheduler}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scheduler} -d ${POSTGRES_DB:-task_scheduler}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: tasksched_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: tasksched_smtp
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tasksched_api
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scheduler}:${POSTGRES_PASSWORD:-scheduler_pass}@postgres:5432/${POSTGRES_DB:-task_scheduler}
+      REDIS_URL: redis://redis:6379/0
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001}
+      API_KEY: ${API_KEY:-}
+      API_KEY_PEPPER: ${API_KEY_PEPPER:-relayo-dev-pepper-change-in-production}
+      REQUIRE_USER_API_KEY: ${REQUIRE_USER_API_KEY:-false}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-120}
+      ALLOW_PRIVATE_NETWORK_URLS: ${ALLOW_PRIVATE_NETWORK_URLS:-false}
+      OTP_TTL_MINUTES: ${OTP_TTL_MINUTES:-10}
+      ENABLE_TEST_HANDLERS: ${ENABLE_TEST_HANDLERS:-false}
+      REPORTS_DIR: /app/data/reports
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-scheduler@localhost}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+    ports:
+      - "8000:8000"
+    volumes:
+      - reports_data:/app/data/reports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tasksched_scheduler
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["python", "-m", "backend.app.main_scheduler"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scheduler}:${POSTGRES_PASSWORD:-scheduler_pass}@postgres:5432/${POSTGRES_DB:-task_scheduler}
+      REDIS_URL: redis://redis:6379/0
+      SCHEDULER_POLL_INTERVAL_SEC: ${SCHEDULER_POLL_INTERVAL_SEC:-0.2}
+      REAPER_INTERVAL_SEC: ${REAPER_INTERVAL_SEC:-2.0}
+      STREAMS_METRICS_INTERVAL_SEC: ${STREAMS_METRICS_INTERVAL_SEC:-1.0}
+      LEASE_TTL_SEC: ${LEASE_TTL_SEC:-15}
+      JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-30}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import redis; r=redis.from_url('redis://redis:6379/0'); assert r.ping()\""]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  worker-1:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tasksched_worker_1
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["python", "-m", "backend.app.main_worker"]
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-1
+    volumes:
+      - reports_data:/app/data/reports
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import redis; r=redis.from_url('redis://redis:6379/0'); assert r.exists('worker:hb:worker-1')\""]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  worker-2:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tasksched_worker_2
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["python", "-m", "backend.app.main_worker"]
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-2
+    volumes:
+      - reports_data:/app/data/reports
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import redis; r=redis.from_url('redis://redis:6379/0'); assert r.exists('worker:hb:worker-2')\""]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  worker-3:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tasksched_worker_3
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["python", "-m", "backend.app.main_worker"]
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-3
+    volumes:
+      - reports_data:/app/data/reports
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import redis; r=redis.from_url('redis://redis:6379/0'); assert r.exists('worker:hb:worker-3')\""]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  ui:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_PORTAL_URL: ${NEXT_PUBLIC_PORTAL_URL:-http://localhost:3001}
+    container_name: tasksched_ui
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  portal:
+    build:
+      context: .
+      dockerfile: website/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_PORTAL_URL: ${NEXT_PUBLIC_PORTAL_URL:-http://localhost:3001}
+        NEXT_PUBLIC_CONSOLE_URL: ${NEXT_PUBLIC_CONSOLE_URL:-http://localhost:3000}
+    container_name: tasksched_portal
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  reports_data:

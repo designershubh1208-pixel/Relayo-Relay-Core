@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import time
+
+
+# Unambiguous Base58 alphabet (avoids 0/O/I/l visual confusion)
+REC_KEY_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+REC_KEY_PREFIX = "REC-"
+REC_KEY_RANDOM_LEN = 12
+SESSION_TOKEN_PREFIX = "sess_"
+
+
+def is_rec_api_key_format(candidate: str) -> bool:
+    if not candidate.startswith(REC_KEY_PREFIX):
+        return False
+    suffix = candidate[len(REC_KEY_PREFIX):]
+    return len(suffix) == REC_KEY_RANDOM_LEN and all(ch in REC_KEY_ALPHABET for ch in suffix)
+
+
+def hash_api_key(raw_key: str, pepper: str) -> str:
+    return hmac.new(
+        pepper.encode("utf-8"),
+        raw_key.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def generate_rec_api_key(pepper: str) -> tuple[str, str, str]:
+    """Generate a unique REC-XXXXXXXXXXXX API key, its HMAC-SHA256 hash, and masked preview."""
+    suffix = "".join(secrets.choice(REC_KEY_ALPHABET) for _ in range(REC_KEY_RANDOM_LEN))
+    raw_key = f"{REC_KEY_PREFIX}{suffix}"
+    key_hash = hash_api_key(raw_key, pepper)
+    key_preview = f"{REC_KEY_PREFIX}{suffix[:4]}••••{suffix[-4:]}"
+    return raw_key, key_hash, key_preview
+
+
+def hash_password(password: str) -> str:
+    """Hash password with a 16-byte random salt using PBKDF2-HMAC-SHA256 (210,000 iterations)."""
+    salt = secrets.token_bytes(16)
+    iterations = 210_000
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    if not stored_hash:
+        return False
+    try:
+        algo, iter_str, salt_hex, dk_hex = stored_hash.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        iterations = int(iter_str)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(dk_hex)
+    except (ValueError, TypeError):
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(candidate, expected)
+
+
+def create_session_token(user_id: str, pepper: str, ttl_sec: int = 86400) -> str:
+    payload = {"uid": user_id, "exp": int(time.time()) + ttl_sec}
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(pepper.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{SESSION_TOKEN_PREFIX}{b64}.{sig}"
+
+
+def verify_session_token(token: str, pepper: str) -> str | None:
+    if not token.startswith(SESSION_TOKEN_PREFIX):
+        return None
+    body = token[len(SESSION_TOKEN_PREFIX):]
+    if "." not in body:
+        return None
+    b64, sig = body.split(".", 1)
+    expected_sig = hmac.new(pepper.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if int(payload.get("exp", 0)) < int(time.time()):
+            return None
+        uid = str(payload.get("uid") or "")
+        return uid or None
+    except Exception:
+        return None
+
+
+def generate_otp_code() -> str:
+    return f"{secrets.randbelow(900000) + 100000:06d}"
+
+
+def hash_otp(email: str, otp_code: str, pepper: str) -> str:
+    msg = f"{email.strip().lower()}:{otp_code.strip()}"
+    return hmac.new(
+        pepper.encode("utf-8"),
+        msg.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
