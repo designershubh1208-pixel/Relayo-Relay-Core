@@ -102,6 +102,14 @@ export function getApiBaseUrl(): string {
   return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 }
 
+export const INACTIVITY_TIMEOUT_MS = 20 * 24 * 60 * 60 * 1000; // 20 days
+const LAST_ACTIVE_STORAGE_KEY = "tasksched_last_active_at";
+
+export function touchSessionActivity(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+}
+
 export function getStoredApiKey(): string {
   if (typeof window === "undefined") return "";
   return window.localStorage.getItem("tasksched_api_key") || "";
@@ -111,15 +119,69 @@ export function setStoredApiKey(key: string): void {
   if (typeof window === "undefined") return;
   if (key.trim()) {
     window.localStorage.setItem("tasksched_api_key", key.trim());
+    touchSessionActivity();
   } else {
     window.localStorage.removeItem("tasksched_api_key");
   }
 }
 
+export function getStoredSessionToken(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem("tasksched_session_token") || "";
+}
+
+export function setStoredSessionToken(token: string): void {
+  if (typeof window === "undefined") return;
+  if (token.trim()) {
+    window.localStorage.setItem("tasksched_session_token", token.trim());
+    touchSessionActivity();
+  } else {
+    window.localStorage.removeItem("tasksched_session_token");
+  }
+}
+
+export function clearStoredAuth(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem("tasksched_api_key");
+  window.localStorage.removeItem("tasksched_session_token");
+  window.localStorage.removeItem(LAST_ACTIVE_STORAGE_KEY);
+}
+
+/**
+ * Automatically log out if the user has not opened the webapp for 20 days.
+ * Returns true if an existing session was expired and cleared.
+ */
+export function enforceInactivityTimeout(): boolean {
+  if (typeof window === "undefined") return false;
+  const hasAuth = Boolean(getStoredSessionToken() || getStoredApiKey());
+  if (!hasAuth) return false;
+
+  const rawLast = window.localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
+  if (!rawLast) {
+    touchSessionActivity();
+    return false;
+  }
+  const lastActive = Number(rawLast);
+  if (!Number.isFinite(lastActive) || Date.now() - lastActive > INACTIVITY_TIMEOUT_MS) {
+    clearStoredAuth();
+    return true;
+  }
+  touchSessionActivity();
+  return false;
+}
+
+export function getActiveAuthToken(): string {
+  enforceInactivityTimeout();
+  return getStoredSessionToken() || getStoredApiKey();
+}
+
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra || {}) };
+  const sess = getStoredSessionToken();
   const key = getStoredApiKey();
-  if (key) {
+  if (sess) {
+    headers["Authorization"] = `Bearer ${sess}`;
+  } else if (key) {
     headers["X-API-Key"] = key;
   }
   return headers;
@@ -180,6 +242,39 @@ export interface ApiKeyItem {
 
 export interface ApiKeyCreateResponse extends ApiKeyItem {
   raw_key: string;
+  message?: string;
+}
+
+export interface AuthMeResponse {
+  user_id: string | null;
+  name: string;
+  email: string | null;
+  key_preview: string | null;
+  worker_slots: number;
+  workers_started_at: string | null;
+  active_keys_count: number;
+  auth_type: string;
+  session_token?: string | null;
+}
+
+export interface LoginOtpResponse {
+  user_id: string;
+  name: string;
+  email: string;
+  delivery: "smtp" | "dev_console";
+  expires_in_minutes: number;
+  message: string;
+  dev_otp?: string | null;
+}
+
+export interface VerifyLoginOtpResponse {
+  user_id: string;
+  name: string;
+  email: string;
+  worker_slots: number;
+  workers_started_at: string | null;
+  session_token: string;
+  keys: ApiKeyItem[];
 }
 
 export async function fetchCapabilities(): Promise<EngineCapabilities> {
@@ -356,4 +451,34 @@ export async function revokeApiKey(keyId: string): Promise<ApiKeyItem> {
     headers: authHeaders(),
   });
   return handleJson<ApiKeyItem>(res);
+}
+
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
+  const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/me`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  const data = await handleJson<AuthMeResponse>(res);
+  if (data.session_token) {
+    setStoredSessionToken(data.session_token);
+  }
+  return data;
+}
+
+export async function requestLoginOtp(email: string): Promise<LoginOtpResponse> {
+  const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/login-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  return handleJson<LoginOtpResponse>(res);
+}
+
+export async function verifyLoginOtp(email: string, otp: string): Promise<VerifyLoginOtpResponse> {
+  const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/verify-login-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim(), otp: otp.trim() }),
+  });
+  return handleJson<VerifyLoginOtpResponse>(res);
 }

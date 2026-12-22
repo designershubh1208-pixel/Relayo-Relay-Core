@@ -150,15 +150,84 @@ class JobRepository:
                 )
         return dict(user_row)
 
-    async def verify_email_otp_and_issue_key(
+    async def create_login_otp(
+        self,
+        *,
+        user_id: UUID,
+        otp_hash: str,
+        otp_expires_at: datetime,
+    ) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO email_otps (user_id, otp_hash, expires_at)
+                VALUES ($1, $2, $3)
+                """,
+                user_id,
+                otp_hash,
+                otp_expires_at,
+            )
+
+    async def _verify_latest_otp(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        user_id: UUID,
+        otp_hash: str,
+    ) -> None:
+        otp_row = await conn.fetchrow(
+            """
+            SELECT * FROM email_otps
+            WHERE user_id = $1 AND consumed_at IS NULL
+            ORDER BY created_at DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            user_id,
+        )
+        if otp_row is None:
+            raise InvalidOtpError("No active OTP found. Please request a new OTP.")
+        if otp_row["expires_at"] < datetime.now(timezone.utc):
+            raise InvalidOtpError("OTP has expired. Please request a new OTP.")
+        if int(otp_row["attempts"]) >= 5:
+            raise InvalidOtpError("Too many invalid OTP attempts. Please request a new OTP.")
+
+        if otp_row["otp_hash"] != otp_hash:
+            await conn.execute(
+                "UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1",
+                otp_row["id"],
+            )
+            raise InvalidOtpError("Invalid OTP code. Please check your email and try again.")
+
+        await conn.execute(
+            "UPDATE email_otps SET consumed_at = NOW() WHERE id = $1",
+            otp_row["id"],
+        )
+
+    async def verify_login_otp(
         self,
         *,
         email: str,
         otp_hash: str,
-        key_name: str,
-        key_hash: str,
-        key_preview: str,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> dict[str, Any]:
+        clean_email = email.strip().lower()
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                user_row = await conn.fetchrow(
+                    "SELECT * FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE",
+                    clean_email,
+                )
+                if user_row is None or user_row["verified_at"] is None:
+                    raise JobNotFoundError("No verified account found for this email. Please register first.")
+                await self._verify_latest_otp(conn, user_id=user_row["id"], otp_hash=otp_hash)
+        return dict(user_row)
+
+    async def verify_email_otp(
+        self,
+        *,
+        email: str,
+        otp_hash: str,
+    ) -> dict[str, Any]:
         clean_email = email.strip().lower()
         async with self.pool.acquire() as conn:
             async with conn.transaction():
@@ -169,34 +238,8 @@ class JobRepository:
                 if user_row is None:
                     raise InvalidOtpError("No registration found for this email address")
 
-                otp_row = await conn.fetchrow(
-                    """
-                    SELECT * FROM email_otps
-                    WHERE user_id = $1 AND consumed_at IS NULL
-                    ORDER BY created_at DESC
-                    LIMIT 1
-                    FOR UPDATE
-                    """,
-                    user_row["id"],
-                )
-                if otp_row is None:
-                    raise InvalidOtpError("No active OTP found. Please register or request a new OTP.")
-                if otp_row["expires_at"] < datetime.now(timezone.utc):
-                    raise InvalidOtpError("OTP has expired. Please register again to receive a new OTP.")
-                if int(otp_row["attempts"]) >= 5:
-                    raise InvalidOtpError("Too many invalid OTP attempts. Please request a new OTP.")
+                await self._verify_latest_otp(conn, user_id=user_row["id"], otp_hash=otp_hash)
 
-                if otp_row["otp_hash"] != otp_hash:
-                    await conn.execute(
-                        "UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1",
-                        otp_row["id"],
-                    )
-                    raise InvalidOtpError("Invalid OTP code. Please check your email and try again.")
-
-                await conn.execute(
-                    "UPDATE email_otps SET consumed_at = NOW() WHERE id = $1",
-                    otp_row["id"],
-                )
                 updated_user = await conn.fetchrow(
                     """
                     UPDATE users
@@ -207,18 +250,7 @@ class JobRepository:
                     """,
                     user_row["id"],
                 )
-                key_row = await conn.fetchrow(
-                    """
-                    INSERT INTO api_keys (user_id, name, key_hash, key_preview, activated_at)
-                    VALUES ($1, $2, $3, $4, NOW())
-                    RETURNING *
-                    """,
-                    user_row["id"],
-                    key_name,
-                    key_hash,
-                    key_preview,
-                )
-        return dict(updated_user), dict(key_row)
+        return dict(updated_user)
 
     async def authenticate_api_key(self, key_hash: str) -> dict[str, Any] | None:
         if self.redis is not None:
@@ -339,6 +371,20 @@ class JobRepository:
                 user_id,
             )
         return [dict(r) for r in rows]
+
+    async def count_active_user_api_keys(self, user_id: UUID) -> int:
+        async with self.pool.acquire() as conn:
+            count = await conn.fetchval(
+                """
+                SELECT COUNT(*)
+                FROM api_keys
+                WHERE user_id = $1
+                  AND revoked_at IS NULL
+                  AND activated_at IS NOT NULL
+                """,
+                user_id,
+            )
+        return int(count or 0)
 
     async def revoke_user_api_key(self, *, user_id: UUID, key_id: UUID) -> dict[str, Any]:
         async with self.pool.acquire() as conn:

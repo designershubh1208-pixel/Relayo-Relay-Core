@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from backend.internal.auth_utils import DEFAULT_SESSION_TTL_SEC, create_session_token, verify_session_token
 from backend.internal.backoff import calculate_backoff_seconds
 from backend.internal.dag import CycleDetectedError, detect_cycle_in_graph, topological_sort
 from backend.internal.state_machine import (
@@ -81,3 +82,16 @@ def test_dag_cycle_detection_and_topological_sort() -> None:
     cyclic_edges = {a: [b], b: [c], c: [a]}
     with pytest.raises(CycleDetectedError):
         topological_sort([a, b, c], cyclic_edges)
+
+
+def test_session_token_20_day_ttl_and_expiry() -> None:
+    assert DEFAULT_SESSION_TTL_SEC == 20 * 86400
+    pepper = "test-pepper-secret"
+    uid = str(uuid4())
+
+    valid_tok = create_session_token(uid, pepper)
+    assert verify_session_token(valid_tok, pepper) == uid
+    assert verify_session_token(valid_tok, "wrong-pepper") is None
+
+    expired_tok = create_session_token(uid, pepper, ttl_sec=-10)
+    assert verify_session_token(expired_tok, pepper) is None

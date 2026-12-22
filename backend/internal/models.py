@@ -259,17 +259,67 @@ class VerifyOtpRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=255)
     otp: str = Field(..., min_length=6, max_length=6)
 
+    @field_validator("email")
+    @classmethod
+    def normalize_verify_email(cls, value: str) -> str:
+        return value.strip().lower()
+
 
 class VerifyOtpResponse(BaseModel):
     verified: bool
     user_id: UUID
     name: str
     email: str
-    key_preview: str
+    key_preview: str | None = None
     worker_slots: int
-    delivery: str = "smtp"
-    message: str = "Email verified and API key sent."
+    delivery: str = "verified"
+    message: str = "Email verified! Open your Dashboard and generate a REC-... API key from API Keys when ready."
+    session_token: str | None = None
     dev_api_key: str | None = None
+
+
+class LoginOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def validate_login_otp_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@", 1)[-1]:
+            raise ValueError("Please provide a valid email address")
+        return cleaned
+
+
+class LoginOtpResponse(BaseModel):
+    user_id: UUID
+    name: str
+    email: str
+    delivery: str
+    expires_in_minutes: int
+    message: str
+    dev_otp: str | None = None
+
+
+class VerifyLoginOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_login_otp_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class AuthMeResponse(BaseModel):
+    user_id: UUID | None = None
+    name: str
+    email: str | None = None
+    key_preview: str | None = None
+    worker_slots: int = 3
+    workers_started_at: datetime | None = None
+    active_keys_count: int = 0
+    auth_type: str = "session"
+    session_token: str | None = None
 
 
 class VerifyKeyRequest(BaseModel):
@@ -303,3 +353,4 @@ class ApiKeyItemResponse(BaseModel):
 
 class ApiKeyCreateResponse(ApiKeyItemResponse):
     raw_key: str
+    message: str = "API key generated. Copy and save it now (shown once)."

@@ -23,6 +23,7 @@ export function ApiKeysPanel({
   const [busy, setBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [newRawKey, setNewRawKey] = useState<string | null>(null);
+  const [createMessage, setCreateMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,9 +31,13 @@ export function ApiKeysPanel({
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setCreateMessage(null);
     try {
       const created = await createApiKey(label || "App Key");
       setNewRawKey(created.raw_key);
+      setCreateMessage(
+        created.message || "API key generated. Copy and save it now (shown once)."
+      );
       setLabel("");
       setCopied(false);
       onChanged();
@@ -138,6 +143,11 @@ export function ApiKeysPanel({
 
             {newRawKey && (
               <div className="mb-4 rounded-[10px] border border-[#34424a] bg-[#202b32] p-4 text-xs text-[#e8eef0]">
+                {createMessage && (
+                  <div className="mb-2.5 rounded-md border border-[#39805f] bg-[#1b3a2c] px-3 py-2 text-[11px] font-medium text-[#d4f2e2]">
+                    {createMessage}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#c5d3d9]">
                     Save your new API key now (shown once)

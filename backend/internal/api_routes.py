@@ -26,11 +26,12 @@ from backend.internal.auth_utils import (
     verify_session_token,
 )
 from backend.internal.dag import CycleDetectedError
-from backend.internal.handlers import get_allowed_job_types, send_api_key_email, send_otp_email
+from backend.internal.handlers import get_allowed_job_types, send_otp_email
 from backend.internal.models import (
     ApiKeyCreateRequest,
     ApiKeyCreateResponse,
     ApiKeyItemResponse,
+    AuthMeResponse,
     DagCreateRequest,
     DagCreateResponse,
     DeadLetterJobResponse,
@@ -38,6 +39,8 @@ from backend.internal.models import (
     JobCreateRequest,
     JobListResponse,
     JobResponse,
+    LoginOtpRequest,
+    LoginOtpResponse,
     LoginRequest,
     LoginResponse,
     RegisterRequest,
@@ -46,6 +49,7 @@ from backend.internal.models import (
     ScheduleResponse,
     VerifyKeyRequest,
     VerifyKeyResponse,
+    VerifyLoginOtpRequest,
     VerifyOtpRequest,
     VerifyOtpResponse,
     WorkerResponse,
@@ -371,14 +375,10 @@ async def verify_otp(
 ) -> VerifyOtpResponse:
     settings = get_settings()
     otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
-    raw_key, key_hash, key_preview = generate_rec_api_key(settings.api_key_pepper)
     try:
-        user_row, _key_row = await repo.verify_email_otp_and_issue_key(
+        user_row = await repo.verify_email_otp(
             email=payload.email,
             otp_hash=otp_hash,
-            key_name="Primary Key",
-            key_hash=key_hash,
-            key_preview=key_preview,
         )
     except InvalidOtpError as exc:
         raise HTTPException(
@@ -386,37 +386,155 @@ async def verify_otp(
             detail={"code": "INVALID_OTP", "message": str(exc), "field": "otp"},
         ) from exc
 
-    # Email #2: Send the newly generated REC-XXXXXXXXXXXX API key to the verified user's email
-    sent_smtp = False
-    if settings.smtp_host:
-        try:
-            sent_smtp = await send_api_key_email(
-                to_email=user_row["email"],
-                user_name=user_row["name"],
-                raw_api_key=raw_key,
-            )
-        except Exception as exc:
-            log_event(logger, logging.ERROR, f"Failed to send API key email: {exc}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={"code": "EMAIL_DELIVERY_FAILED", "message": "OTP verified, but failed to send API key email"},
-            ) from exc
-
-    echo_dev = settings.should_echo_dev_auth and not sent_smtp
+    sess_token = create_session_token(str(user_row["id"]), settings.api_key_pepper)
     return VerifyOtpResponse(
         verified=True,
         user_id=user_row["id"],
         name=user_row["name"],
         email=user_row["email"],
-        key_preview=key_preview,
+        key_preview=None,
         worker_slots=int(user_row.get("worker_slots", 3)),
+        delivery="verified",
+        message="Email verified! Open your Dashboard and generate a REC-... API key from API Keys when ready to use the workers.",
+        session_token=sess_token,
+        dev_api_key=None,
+    )
+
+
+@router.post("/api/v1/auth/login-otp", response_model=LoginOtpResponse, tags=["auth"])
+async def request_login_otp(
+    payload: LoginOtpRequest,
+    repo: JobRepository = Depends(get_repo),
+    redis_queue: RedisQueue = Depends(get_redis),
+) -> LoginOtpResponse:
+    settings = get_settings()
+    allowed, _ = await redis_queue.check_rate_limit(f"login_otp:{payload.email}", 20)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "RATE_LIMITED", "message": "Too many login OTP requests. Try again in 1 minute."},
+        )
+
+    user = await repo.get_user_by_email(payload.email)
+    if user is None or user.get("verified_at") is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "USER_NOT_FOUND",
+                "message": "No account found for this email. Please register first.",
+                "field": "email",
+            },
+        )
+
+    otp_code = generate_otp_code()
+    otp_hash = hash_otp(payload.email, otp_code, settings.api_key_pepper)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
+    await repo.create_login_otp(
+        user_id=user["id"],
+        otp_hash=otp_hash,
+        otp_expires_at=expires_at,
+    )
+
+    sent_smtp = False
+    if settings.smtp_host:
+        try:
+            sent_smtp = await send_otp_email(
+                to_email=user["email"],
+                user_name=user["name"],
+                otp_code=otp_code,
+                ttl_minutes=settings.otp_ttl_minutes,
+                is_login=True,
+            )
+        except Exception as exc:
+            log_event(logger, logging.ERROR, f"Failed to send login OTP email: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={"code": "EMAIL_DELIVERY_FAILED", "message": "Failed to send login OTP email"},
+            ) from exc
+
+    echo_dev = settings.should_echo_dev_auth and not sent_smtp
+    return LoginOtpResponse(
+        user_id=user["id"],
+        name=user["name"],
+        email=user["email"],
         delivery="smtp" if sent_smtp else "dev_console",
+        expires_in_minutes=settings.otp_ttl_minutes,
         message=(
-            f"Email verified! Your unique REC-... API key has been sent to {user_row['email']}."
+            f"A 6-digit login OTP has been sent to {user['email']}."
             if sent_smtp
-            else "Email verified! SMTP is not configured locally; dev API key returned below."
+            else "SMTP is not configured locally; dev login OTP returned for local testing."
         ),
-        dev_api_key=raw_key if echo_dev else None,
+        dev_otp=otp_code if echo_dev else None,
+    )
+
+
+@router.post("/api/v1/auth/verify-login-otp", response_model=LoginResponse, tags=["auth"])
+async def verify_login_otp(
+    payload: VerifyLoginOtpRequest,
+    repo: JobRepository = Depends(get_repo),
+) -> LoginResponse:
+    settings = get_settings()
+    otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
+    try:
+        user_row = await repo.verify_login_otp(email=payload.email, otp_hash=otp_hash)
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "USER_NOT_FOUND", "message": str(exc), "field": "email"},
+        ) from exc
+    except InvalidOtpError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_OTP", "message": str(exc), "field": "otp"},
+        ) from exc
+
+    sess_token = create_session_token(str(user_row["id"]), settings.api_key_pepper)
+    keys = await repo.list_user_api_keys(user_row["id"])
+    return LoginResponse(
+        user_id=user_row["id"],
+        name=user_row["name"],
+        email=user_row["email"],
+        worker_slots=int(user_row.get("worker_slots", 3)),
+        workers_started_at=user_row.get("workers_started_at"),
+        session_token=sess_token,
+        keys=[ApiKeyItemResponse(**k) for k in keys],
+    )
+
+
+@router.get("/api/v1/auth/me", response_model=AuthMeResponse, tags=["auth"])
+async def get_auth_me(
+    auth: AuthContext = Depends(require_api_key),
+    repo: JobRepository = Depends(get_repo),
+) -> AuthMeResponse:
+    if auth.user_id is None:
+        return AuthMeResponse(
+            user_id=None,
+            name="Local Admin",
+            email=None,
+            key_preview=None,
+            worker_slots=auth.worker_slots,
+            workers_started_at=None,
+            active_keys_count=0,
+            auth_type="admin",
+        )
+    user = await repo.get_user_by_id(auth.user_id)
+    active_count = await repo.count_active_user_api_keys(auth.user_id)
+    settings = get_settings()
+    refreshed_token = (
+        create_session_token(str(auth.user_id), settings.api_key_pepper)
+        if auth.key_id is None
+        else None
+    )
+    return AuthMeResponse(
+        user_id=auth.user_id,
+        name=(user["name"] if user else auth.name) or "Developer",
+        email=(user["email"] if user else auth.email),
+        key_preview=auth.key_preview,
+        worker_slots=int(user.get("worker_slots", auth.worker_slots) if user else auth.worker_slots),
+        workers_started_at=user.get("workers_started_at") if user else None,
+        active_keys_count=active_count,
+        auth_type="api_key" if auth.key_id is not None else "session",
+        session_token=refreshed_token,
     )
 
 
@@ -484,7 +602,7 @@ async def create_api_key(
     if auth.user_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "TENANT_KEY_REQUIRED", "message": "Authenticate with a REC-... user key to manage keys"},
+            detail={"code": "TENANT_KEY_REQUIRED", "message": "Authenticate with a user account to manage keys"},
         )
     settings = get_settings()
     raw_key, key_hash, key_preview = generate_rec_api_key(settings.api_key_pepper)
@@ -494,7 +612,12 @@ async def create_api_key(
         key_hash=key_hash,
         key_preview=key_preview,
     )
-    return ApiKeyCreateResponse(**row, raw_key=raw_key)
+    await repo.activate_user_workers(auth.user_id)
+    return ApiKeyCreateResponse(
+        **row,
+        raw_key=raw_key,
+        message="API key generated. Copy and save it now (shown once).",
+    )
 
 
 @router.post("/api/v1/keys/{key_id}/revoke", response_model=ApiKeyItemResponse, tags=["keys"])
@@ -557,6 +680,19 @@ async def prometheus_metrics(repo: JobRepository = Depends(get_repo)) -> PlainTe
     return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
+async def _ensure_active_worker_key(auth: AuthContext, repo: JobRepository) -> None:
+    """When authenticated via dashboard session (not an active REC key), require >=1 active API key to run workers."""
+    if auth.user_id is not None and auth.key_id is None:
+        if await repo.count_active_user_api_keys(auth.user_id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "NO_ACTIVE_API_KEY",
+                    "message": "No active REC-... API key. Generate a new API key in the API Keys tab to use the worker.",
+                },
+            )
+
+
 @router.post("/api/v1/jobs", response_model=JobResponse, tags=["jobs"])
 async def create_job(
     payload: JobCreateRequest,
@@ -564,6 +700,7 @@ async def create_job(
     auth: AuthContext = Depends(require_api_key),
     repo: JobRepository = Depends(get_repo),
 ) -> JobResponse:
+    await _ensure_active_worker_key(auth, repo)
     settings = get_settings()
     if payload.callback_url:
         try:
@@ -618,6 +755,7 @@ async def create_dag(
     auth: AuthContext = Depends(require_api_key),
     repo: JobRepository = Depends(get_repo),
 ) -> DagCreateResponse:
+    await _ensure_active_worker_key(auth, repo)
     try:
         nodes_map, order = await repo.create_dag(payload, user_id=auth.user_id)
     except ParentJobNotFoundError as exc:
@@ -717,6 +855,7 @@ async def create_schedule(
     auth: AuthContext = Depends(require_api_key),
     repo: JobRepository = Depends(get_repo),
 ) -> ScheduleResponse:
+    await _ensure_active_worker_key(auth, repo)
     settings = get_settings()
     if payload.callback_url:
         try:

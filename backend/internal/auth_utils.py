@@ -13,6 +13,7 @@ REC_KEY_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 REC_KEY_PREFIX = "REC-"
 REC_KEY_RANDOM_LEN = 12
 SESSION_TOKEN_PREFIX = "sess_"
+DEFAULT_SESSION_TTL_SEC = 20 * 86400  # 20 days of inactivity before auto-logout
 
 
 def is_rec_api_key_format(candidate: str) -> bool:
@@ -63,7 +64,7 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     return hmac.compare_digest(candidate, expected)
 
 
-def create_session_token(user_id: str, pepper: str, ttl_sec: int = 86400) -> str:
+def create_session_token(user_id: str, pepper: str, ttl_sec: int = DEFAULT_SESSION_TTL_SEC) -> str:
     payload = {"uid": user_id, "exp": int(time.time()) + ttl_sec}
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")

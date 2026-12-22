@@ -2,12 +2,12 @@
 
 import {
   Activity,
-  ArrowUpRight,
   CalendarClock,
   GitBranch,
   KeyRound,
   Layers,
   Lock,
+  LogOut,
   Mail,
   Server,
   ShieldCheck,
@@ -15,11 +15,9 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import type { EngineCapabilities, VerifyKeyResponse } from "@/lib/api";
+import type { AuthMeResponse, EngineCapabilities, VerifyKeyResponse } from "@/lib/api";
 
 export type NavTab = "overview" | "jobs" | "dags" | "schedules" | "workers" | "dlq" | "keys";
-
-const PORTAL_URL = process.env.NEXT_PUBLIC_PORTAL_URL || "http://localhost:3001";
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -35,7 +33,7 @@ interface SidebarProps {
     keys?: number;
   };
   capabilities: EngineCapabilities | null;
-  connectedUser?: VerifyKeyResponse | null;
+  connectedUser?: VerifyKeyResponse | AuthMeResponse | null;
   onDisconnect?: () => void;
 }
 
@@ -141,27 +139,6 @@ export function Sidebar({
               );
             })}
           </nav>
-
-          <div className="mt-6 space-y-1 border-t border-[#dce1e3] pt-4">
-            <a
-              href={PORTAL_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between rounded-full px-3.5 py-2 text-[12px] font-semibold text-[#56636b] transition hover:bg-[#f7f7f5] hover:text-[#111111]"
-            >
-              <span>Portal &amp; Docs</span>
-              <ArrowUpRight className="h-3.5 w-3.5 text-[#385b70]" />
-            </a>
-            <a
-              href={`${PORTAL_URL}/register`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between rounded-full px-3.5 py-2 text-[12px] font-semibold text-[#385b70] transition hover:bg-[#f7f7f5] hover:text-[#111111]"
-            >
-              <span>Register New Key</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
-          </div>
         </div>
       </div>
 
@@ -174,15 +151,16 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={onDisconnect}
-                  className="text-[10px] font-semibold text-[#265c42] underline hover:text-[#111111]"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#f3c2c2] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#991b1b] hover:bg-[#fdf0f0]"
                 >
-                  Switch
+                  <LogOut className="h-2.5 w-2.5" />
+                  Logout
                 </button>
               )}
             </div>
             <div className="truncate text-[#265c42]/80">{connectedUser.email}</div>
             <div className="mt-1 font-mono text-[10px] font-semibold text-[#265c42]">
-              {connectedUser.key_preview} · {connectedUser.worker_slots} workers
+              {connectedUser.key_preview || "Email session"} · {connectedUser.worker_slots} workers
             </div>
           </div>
         )}

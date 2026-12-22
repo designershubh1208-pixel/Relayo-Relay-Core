@@ -58,16 +58,38 @@ async def test_otp_registration_rec_key_isolation_and_revocation(api_app, infra,
             bad_v = await client.post("/api/v1/auth/verify-otp", json={"email": "alice@example.com", "otp": "000000"})
             assert bad_v.status_code == 400
 
-            # 2. Verify OTPs -> Email #2 issues & returns unique REC-XXXXXXXXXXXX API keys
+            # 2. Verify OTPs -> returns session_token (no auto-generated API key)
             v1 = await client.post("/api/v1/auth/verify-otp", json={"email": "alice@example.com", "otp": otp1})
             assert v1.status_code == 200
             assert v1.json()["verified"] is True
-            key1 = v1.json()["dev_api_key"]
-            assert key1 and is_rec_api_key_format(key1)
+            assert v1.json()["dev_api_key"] is None
+            assert v1.json()["key_preview"] is None
+            alice_init_sess = v1.json()["session_token"]
+            assert alice_init_sess and alice_init_sess.startswith("sess_")
 
             v2 = await client.post("/api/v1/auth/verify-otp", json={"email": "bob@example.com", "otp": otp2})
             assert v2.status_code == 200
-            key2 = v2.json()["dev_api_key"]
+            assert v2.json()["dev_api_key"] is None
+            bob_init_sess = v2.json()["session_token"]
+            assert bob_init_sess and bob_init_sess.startswith("sess_")
+
+            # Generate primary REC-XXXXXXXXXXXX API keys explicitly from dashboard API Keys section
+            gk1 = await client.post(
+                "/api/v1/keys",
+                headers={"Authorization": f"Bearer {alice_init_sess}"},
+                json={"name": "Alice Primary"},
+            )
+            assert gk1.status_code == 201
+            key1 = gk1.json()["raw_key"]
+            assert key1 and is_rec_api_key_format(key1)
+
+            gk2 = await client.post(
+                "/api/v1/keys",
+                headers={"Authorization": f"Bearer {bob_init_sess}"},
+                json={"name": "Bob Primary"},
+            )
+            assert gk2.status_code == 201
+            key2 = gk2.json()["raw_key"]
             assert key2 and is_rec_api_key_format(key2)
             assert key1 != key2
 
@@ -198,5 +220,64 @@ async def test_otp_registration_rec_key_isolation_and_revocation(api_app, infra,
             )
             assert extra.status_code == 201
             assert is_rec_api_key_format(extra.json()["raw_key"])
+
+            # 7. Returning-user OTP login flow (including when all API keys are revoked)
+            # Unknown email -> 404 USER_NOT_FOUND
+            unknown_otp = await client.post(
+                "/api/v1/auth/login-otp",
+                json={"email": "nobody@example.com"},
+            )
+            assert unknown_otp.status_code == 404
+            assert unknown_otp.json()["error"]["code"] == "USER_NOT_FOUND"
+
+            # Revoke Alice's remaining key so she has 0 active keys
+            alice_keys = (await client.get("/api/v1/keys", headers={"X-API-Key": second_raw})).json()
+            second_id = next(k["id"] for k in alice_keys if k["revoked_at"] is None)
+            rev2 = await client.post(f"/api/v1/keys/{second_id}/revoke", headers={"X-API-Key": second_raw})
+            assert rev2.status_code == 200
+
+            # Alice logs in via email + OTP -> receives session_token even with 0 active keys
+            req_otp = await client.post("/api/v1/auth/login-otp", json={"email": "alice@example.com"})
+            assert req_otp.status_code == 200
+            login_otp = req_otp.json()["dev_otp"]
+            assert login_otp
+
+            ver_login = await client.post(
+                "/api/v1/auth/verify-login-otp",
+                json={"email": "alice@example.com", "otp": login_otp},
+            )
+            assert ver_login.status_code == 200
+            alice_sess = ver_login.json()["session_token"]
+            assert alice_sess.startswith("sess_")
+
+            # /auth/me works with session, returns 0 active keys, and refreshes session_token
+            me0 = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {alice_sess}"})
+            assert me0.status_code == 200
+            assert me0.json()["active_keys_count"] == 0
+            assert me0.json()["session_token"].startswith("sess_")
+
+            # Submitting job with 0 active keys returns 403 NO_ACTIVE_API_KEY
+            blocked_job = await client.post(
+                "/api/v1/jobs",
+                headers={"Authorization": f"Bearer {alice_sess}"},
+                json={"job_type": "pipeline_step", "payload": {"step_name": "blocked"}},
+            )
+            assert blocked_job.status_code == 403
+            assert blocked_job.json()["error"]["code"] == "NO_ACTIVE_API_KEY"
+
+            # Generate new key from dashboard session -> now active_keys_count == 1 and job submission works
+            regen = await client.post(
+                "/api/v1/keys",
+                headers={"Authorization": f"Bearer {alice_sess}"},
+                json={"name": "Recovered Key"},
+            )
+            assert regen.status_code == 201
+            assert is_rec_api_key_format(regen.json()["raw_key"])
+            ok_job = await client.post(
+                "/api/v1/jobs",
+                headers={"Authorization": f"Bearer {alice_sess}"},
+                json={"job_type": "pipeline_step", "payload": {"step_name": "recovered"}},
+            )
+            assert ok_job.status_code == 202
     finally:
         settings.allow_private_network_urls = orig_priv

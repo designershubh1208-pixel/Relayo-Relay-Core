@@ -203,27 +203,10 @@ services:
       dockerfile: frontend/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_PORTAL_URL: ${NEXT_PUBLIC_PORTAL_URL:-http://localhost:3001}
     container_name: tasksched_ui
     restart: unless-stopped
     ports:
       - "3000:3000"
-    depends_on:
-      api:
-        condition: service_healthy
-
-  portal:
-    build:
-      context: .
-      dockerfile: website/Dockerfile
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_PORTAL_URL: ${NEXT_PUBLIC_PORTAL_URL:-http://localhost:3001}
-        NEXT_PUBLIC_CONSOLE_URL: ${NEXT_PUBLIC_CONSOLE_URL:-http://localhost:3000}
-    container_name: tasksched_portal
-    restart: unless-stopped
-    ports:
-      - "3001:3001"
     depends_on:
       api:
         condition: service_healthy

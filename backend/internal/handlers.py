@@ -159,78 +159,40 @@ async def send_otp_email(
     user_name: str,
     otp_code: str,
     ttl_minutes: int = 10,
+    is_login: bool = False,
 ) -> bool:
-    """Email #1: Send 6-digit verification OTP to the user's email address."""
+    """Send 6-digit verification OTP for registration or returning-user login."""
     settings = get_settings()
     if not settings.smtp_host:
         return False
 
-    subject = "Your Relayo Verification Code (OTP)"
+    subject = "Your Relayo Sign-In Code (OTP)" if is_login else "Your Relayo Verification Code (OTP)"
+    action_line = (
+        "enter this One-Time Password to sign in to your Relayo Control Plane."
+        if is_login
+        else "enter this One-Time Password on the verification page to confirm your email address."
+    )
+    footer_note = (
+        "Use this code to sign in to your Relayo Control Plane."
+        if is_login
+        else "Once verified, you will enter your Dashboard where you can generate a REC-... API key from the API Keys section."
+    )
     body_text = (
         f"Hi {user_name},\n\n"
-        f"Your Relayo verification OTP is: {otp_code}\n\n"
+        f"Your Relayo {'sign-in' if is_login else 'verification'} OTP is: {otp_code}\n\n"
         f"This code expires in {ttl_minutes} minutes.\n"
-        f"Once verified, we will send a second email containing your unique Relay Core API key.\n"
+        f"{footer_note}\n"
     )
     html_body = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #20292e; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #dce1e3; border-radius: 12px;">
       <h2 style="margin: 0 0 12px; color: #111111;">Relayo</h2>
-      <p style="margin: 0 0 16px; color: #56636b;">Hi {user_name}, enter this One-Time Password on the verification page to confirm your email address.</p>
+      <p style="margin: 0 0 16px; color: #56636b;">Hi {user_name}, {action_line}</p>
       <div style="background: #f8faf9; border: 1px solid #dce1e3; border-radius: 10px; padding: 18px; margin-bottom: 16px; text-align: center;">
-        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #385b70;">Verification OTP</div>
+        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #385b70;">{'Sign-In OTP' if is_login else 'Verification OTP'}</div>
         <div style="font-family: ui-monospace, monospace; font-size: 32px; font-weight: 700; letter-spacing: 0.2em; color: #111111; margin-top: 8px;">{otp_code}</div>
         <div style="font-size: 12px; color: #56636b; margin-top: 8px;">Expires in {ttl_minutes} minutes</div>
       </div>
-      <p style="font-size: 12px; color: #56636b; margin: 0;">After OTP verification succeeds, we will email your unique REC-XXXXXXXXXXXX API key.</p>
-    </div>
-    """
-
-    await asyncio.to_thread(
-        _send_smtp_sync,
-        host=settings.smtp_host,
-        port=settings.smtp_port,
-        user=settings.smtp_user,
-        password=settings.smtp_password,
-        use_tls=settings.smtp_use_tls,
-        sender=settings.smtp_from,
-        recipient=to_email,
-        subject=subject,
-        body_text=body_text,
-        html_body=html_body,
-    )
-    return True
-
-
-async def send_api_key_email(
-    *,
-    to_email: str,
-    user_name: str,
-    raw_api_key: str,
-) -> bool:
-    """Email #2: Send the newly generated REC-XXXXXXXXXXXX API key after OTP verification."""
-    settings = get_settings()
-    if not settings.smtp_host:
-        return False
-
-    subject = "Your Relayo Relay Core API Key"
-    body_text = (
-        f"Hi {user_name},\n\n"
-        f"Your email is verified! Here is your unique Relay Core API Key:\n\n"
-        f"{raw_api_key}\n\n"
-        f"Next steps:\n"
-        f"1. Paste this API key into the Relayo Control Plane popup and press Enter.\n"
-        f"2. Relay Core will verify your key and activate your 3 dedicated worker slots.\n\n"
-        f"Keep this key private—we only store its cryptographic hash.\n"
-    )
-    html_body = f"""
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #20292e; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #dce1e3; border-radius: 12px;">
-      <h2 style="margin: 0 0 12px; color: #111111;">Relayo</h2>
-      <p style="margin: 0 0 16px; color: #56636b;">Hi {user_name}, your email is verified. Use the API key below to connect your Control Plane and authenticate API requests.</p>
-      <div style="background: #202b32; border-radius: 10px; padding: 18px; color: #e8eef0; margin-bottom: 16px;">
-        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #c5d3d9;">Your Relay Core API Key</div>
-        <div style="font-family: ui-monospace, monospace; font-size: 18px; font-weight: 700; margin-top: 8px; word-break: break-all;">{raw_api_key}</div>
-      </div>
-      <p style="font-size: 12px; color: #56636b; margin: 0;">Paste this key into the Control Plane connection popup and press <strong>Enter</strong> to start your 3 dedicated workers.</p>
+      <p style="font-size: 12px; color: #56636b; margin: 0;">{footer_note}</p>
     </div>
     """
 
