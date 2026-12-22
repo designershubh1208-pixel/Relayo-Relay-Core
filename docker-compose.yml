@@ -74,7 +74,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       API_HOST: 0.0.0.0
       API_PORT: 8000
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       API_KEY: ${API_KEY:-}
       API_KEY_PEPPER: ${API_KEY_PEPPER:-relayo-dev-pepper-change-in-production}
       REQUIRE_USER_API_KEY: ${REQUIRE_USER_API_KEY:-false}

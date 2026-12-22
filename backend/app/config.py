@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"
     api_port: int = 8000
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     api_key: str | None = None
     api_key_pepper: str = "relayo-dev-pepper-change-in-production"
     require_user_api_key: bool = False

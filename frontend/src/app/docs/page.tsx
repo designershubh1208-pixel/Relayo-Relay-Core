@@ -248,7 +248,7 @@ curl http://localhost:8000/api/v1/capabilities`}
                   </tr>
                   <tr>
                     <td className="py-2 pr-4 font-mono font-semibold text-primary-600">CORS_ORIGINS</td>
-                    <td className="py-2 pr-4 font-mono">localhost:3000,3001</td>
+                    <td className="py-2 pr-4 font-mono">localhost:3000</td>
                     <td className="py-2">Comma-separated allowed frontend origins (add your Vercel &amp; custom domains).</td>
                   </tr>
                 </tbody>
@@ -604,7 +604,7 @@ CANCELLED        CANCELLED       CANCELLED    CANCELLED      ├──▶ DEAD_L
         {/* 9. VERCEL + AZURE DEPLOYMENT */}
         <section id="deployment" className="doc-article">
           <p className="text-sm leading-relaxed text-neutral-600">
-            Relayo is designed so you can host the marketing &amp; docs portal (<code className="font-mono">website/</code>)
+            Relayo is designed so you can host the unified web app (<code className="font-mono">frontend/</code>)
             on <strong>Vercel</strong> and run the <strong>Relay Core</strong> engine 24/7 inside
             Docker on an <strong>Azure Linux VM</strong> (or Azure Container Apps).
           </p>
@@ -620,22 +620,17 @@ REQUIRE_USER_API_KEY=true
 API_KEY_PEPPER=<generate-64-char-random-secret>
 ALLOW_PRIVATE_NETWORK_URLS=false
 RATE_LIMIT_PER_MIN=120
-CORS_ORIGINS=https://your-site.vercel.app,https://app.your-domain.com
-
-# Control Plane URL for redirects from Vercel
-NEXT_PUBLIC_API_URL=https://api.your-domain.com
-NEXT_PUBLIC_PORTAL_URL=https://your-site.vercel.app`}
+CORS_ORIGINS=https://your-app.vercel.app`}
             />
           </div>
 
-          <h2 id="deployment--vercel" data-toc="Vercel website setup" className="doc-subtitle">
-            2. Vercel Website &amp; Control Plane variables
+          <h2 id="deployment--vercel" data-toc="Vercel frontend setup" className="doc-subtitle">
+            2. Vercel Frontend Environment Variable
           </h2>
           <div className="rounded-xl border border-neutral-200 bg-[#f8faf9] p-4 text-xs text-neutral-700">
-            Set Root Directory to <code className="font-mono font-semibold">website</code> on Vercel and configure:
+            Set Root Directory to <code className="font-mono font-semibold">frontend</code> on Vercel and configure:
             <ul className="mt-2 list-disc space-y-1 pl-5 font-mono text-[11px] text-primary-700">
               <li>NEXT_PUBLIC_API_URL=https://api.your-domain.com</li>
-              <li>NEXT_PUBLIC_CONSOLE_URL=https://app.your-domain.com</li>
             </ul>
           </div>
         </section>
