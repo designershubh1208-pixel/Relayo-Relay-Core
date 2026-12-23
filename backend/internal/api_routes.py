@@ -124,6 +124,20 @@ async def require_api_key(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"code": "UNAUTHORIZED", "message": "Session user no longer exists"},
             )
+        if redis_queue is not None:
+            allowed, _remaining = await redis_queue.check_rate_limit(
+                f"sess:{uid_str}",
+                settings.rate_limit_per_min,
+            )
+            if not allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "RATE_LIMITED",
+                        "message": f"Rate limit exceeded ({settings.rate_limit_per_min} req/min)",
+                        "field": "Authorization",
+                    },
+                )
         return AuthContext(
             user_id=user["id"],
             email=user["email"],
@@ -241,7 +255,8 @@ async def register_user(
     redis_queue: RedisQueue = Depends(get_redis),
 ) -> RegisterResponse:
     settings = get_settings()
-    allowed, _ = await redis_queue.check_rate_limit(f"reg:{payload.email}", 20)
+    clean_email = payload.email.strip().lower()
+    allowed, _ = await redis_queue.check_rate_limit(f"reg:{clean_email}", 20)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -289,12 +304,18 @@ async def register_user(
     otp_hash = hash_otp(payload.email, otp_code, settings.api_key_pepper)
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
 
-    user_row = await repo.register_user_with_otp(
-        name=payload.name,
-        email=payload.email,
-        otp_hash=otp_hash,
-        otp_expires_at=expires_at,
-    )
+    try:
+        user_row = await repo.register_user_with_otp(
+            name=payload.name,
+            email=payload.email,
+            otp_hash=otp_hash,
+            otp_expires_at=expires_at,
+        )
+    except JobStateConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "EMAIL_EXISTS", "message": str(exc), "field": "email"},
+        ) from exc
 
     sent_smtp = False
     if settings.smtp_host:
@@ -341,7 +362,7 @@ async def login_user(
     redis_queue: RedisQueue = Depends(get_redis),
 ) -> LoginResponse:
     settings = get_settings()
-    allowed, _ = await redis_queue.check_rate_limit(f"login:{payload.email}", 20)
+    allowed, _ = await redis_queue.check_rate_limit(f"login:{payload.email.strip().lower()}", 20)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -372,8 +393,15 @@ async def login_user(
 async def verify_otp(
     payload: VerifyOtpRequest,
     repo: JobRepository = Depends(get_repo),
+    redis_queue: RedisQueue = Depends(get_redis),
 ) -> VerifyOtpResponse:
     settings = get_settings()
+    allowed, _ = await redis_queue.check_rate_limit(f"verify_otp:{payload.email.strip().lower()}", 20)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "RATE_LIMITED", "message": "Too many OTP verification attempts. Try again in 1 minute."},
+        )
     otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
     try:
         user_row = await repo.verify_email_otp(
@@ -408,7 +436,7 @@ async def request_login_otp(
     redis_queue: RedisQueue = Depends(get_redis),
 ) -> LoginOtpResponse:
     settings = get_settings()
-    allowed, _ = await redis_queue.check_rate_limit(f"login_otp:{payload.email}", 20)
+    allowed, _ = await redis_queue.check_rate_limit(f"login_otp:{payload.email.strip().lower()}", 20)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -472,8 +500,15 @@ async def request_login_otp(
 async def verify_login_otp(
     payload: VerifyLoginOtpRequest,
     repo: JobRepository = Depends(get_repo),
+    redis_queue: RedisQueue = Depends(get_redis),
 ) -> LoginResponse:
     settings = get_settings()
+    allowed, _ = await redis_queue.check_rate_limit(f"verify_login_otp:{payload.email.strip().lower()}", 20)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "RATE_LIMITED", "message": "Too many OTP verification attempts. Try again in 1 minute."},
+        )
     otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
     try:
         user_row = await repo.verify_login_otp(email=payload.email, otp_hash=otp_hash)
@@ -822,16 +857,39 @@ async def get_job(
     return JobResponse(**job_dict)
 
 
-@router.get("/api/v1/reports/{filename}", tags=["reports"], dependencies=[Depends(require_api_key)])
-async def download_report(filename: str) -> FileResponse:
+@router.get("/api/v1/reports/{filename}", tags=["reports"])
+async def download_report(
+    filename: str,
+    auth: AuthContext = Depends(require_api_key),
+    repo: JobRepository = Depends(get_repo),
+) -> FileResponse:
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_FILENAME", "message": "Invalid report filename", "field": "filename"},
         )
     reports_root = Path(get_settings().reports_dir).resolve()
-    target = (reports_root / filename).resolve()
-    if target.parent != reports_root or not target.is_file():
+    target: Path | None = None
+
+    if auth.user_id is not None:
+        tenant_root = (reports_root / str(auth.user_id)).resolve()
+        tenant_target = (tenant_root / filename).resolve()
+        if tenant_target.parent == tenant_root and tenant_target.is_file():
+            target = tenant_target
+        else:
+            legacy_target = (reports_root / filename).resolve()
+            if (
+                legacy_target.parent == reports_root
+                and legacy_target.is_file()
+                and await repo.user_owns_report(user_id=auth.user_id, filename=filename)
+            ):
+                target = legacy_target
+    else:
+        flat_target = (reports_root / filename).resolve()
+        if flat_target.parent == reports_root and flat_target.is_file():
+            target = flat_target
+
+    if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "REPORT_NOT_FOUND", "message": f"Report '{filename}' not found", "field": "filename"},

@@ -26,6 +26,7 @@ class JobContext:
     attempt: int
     worker_id: str
     parent_results: dict[str, Any] = field(default_factory=dict)
+    user_id: str | None = None
 
 
 HandlerFn = Callable[[JobContext], Awaitable[dict[str, Any]]]
@@ -252,12 +253,14 @@ def _write_report_file(
     report_name: str,
     fmt: str,
     data_rows: list[dict[str, Any]],
+    user_id: str | None = None,
 ) -> dict[str, Any]:
-    reports_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = reports_dir / user_id if user_id else reports_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
     safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in report_name)[:60] or "report"
     ext = "json" if fmt.lower() == "json" else "csv"
     filename = f"{safe_name}_{job_id[:8]}.{ext}"
-    out_path = reports_dir / filename
+    out_path = target_dir / filename
 
     if ext == "json":
         content_bytes = json.dumps(data_rows, indent=2, default=str).encode("utf-8")
@@ -338,6 +341,7 @@ async def handle_generate_report(ctx: JobContext) -> dict[str, Any]:
         report_name=report_name,
         fmt=fmt,
         data_rows=data_rows,
+        user_id=ctx.user_id,
     )
 
 

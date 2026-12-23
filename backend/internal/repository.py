@@ -59,7 +59,7 @@ class JobRepository:
                     "SELECT * FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE",
                     clean_email,
                 )
-                if existing is not None and existing.get("password_hash"):
+                if existing is not None and (existing.get("password_hash") or existing.get("verified_at") is not None):
                     raise JobStateConflictError("An account with this email already exists. Please sign in.")
 
                 if existing is None:
@@ -127,18 +127,37 @@ class JobRepository:
         clean_name = name.strip()
         async with self.pool.acquire() as conn:
             async with conn.transaction():
-                user_row = await conn.fetchrow(
-                    """
-                    INSERT INTO users (name, email)
-                    VALUES ($1, $2)
-                    ON CONFLICT (email) DO UPDATE SET
-                        name = EXCLUDED.name,
-                        updated_at = NOW()
-                    RETURNING *
-                    """,
-                    clean_name,
+                existing = await conn.fetchrow(
+                    "SELECT * FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE",
                     clean_email,
                 )
+                if existing is not None and existing.get("verified_at") is not None:
+                    raise JobStateConflictError(
+                        "An account with this email already exists. Please sign in with OTP or password."
+                    )
+
+                if existing is None:
+                    user_row = await conn.fetchrow(
+                        """
+                        INSERT INTO users (name, email)
+                        VALUES ($1, $2)
+                        RETURNING *
+                        """,
+                        clean_name,
+                        clean_email,
+                    )
+                else:
+                    user_row = await conn.fetchrow(
+                        """
+                        UPDATE users
+                        SET name = $2,
+                            updated_at = NOW()
+                        WHERE id = $1
+                        RETURNING *
+                        """,
+                        existing["id"],
+                        clean_name,
+                    )
                 await conn.execute(
                     """
                     INSERT INTO email_otps (user_id, otp_hash, expires_at)
@@ -1688,6 +1707,9 @@ class JobRepository:
             redis_depths = await self.redis.queue_depths(
                 user_id=str(user_id) if user_id is not None else None
             )
+        if user_id is not None:
+            # DELAYED_QUEUE_KEY in Redis is shared across tenants; derive tenant delayed count from DB.
+            redis_depths["delayed"] = counts["SCHEDULED"] + counts["RETRYING"]
 
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1849,6 +1871,23 @@ class JobRepository:
                 )
             if deleted is None:
                 raise JobNotFoundError(f"Schedule {schedule_id} not found")
+
+    async def user_owns_report(self, *, user_id: UUID, filename: str) -> bool:
+        async with self.pool.acquire() as conn:
+            found = await conn.fetchval(
+                """
+                SELECT 1
+                FROM jobs
+                WHERE user_id = $1
+                  AND job_type = 'generate_report'
+                  AND status = 'COMPLETED'
+                  AND result->>'filename' = $2
+                LIMIT 1
+                """,
+                user_id,
+                filename,
+            )
+        return found is not None
 
     async def delete_dlq_entry(self, target_id: UUID, *, user_id: UUID | None = None) -> None:
         async with self.pool.acquire() as conn:

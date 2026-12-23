@@ -1,0 +1,141 @@
+{
+  "timestamp_utc": "2026-12-23 07:33:36 UTC",
+  "timestamp_local": "2026-12-23 13:03:36 +0530",
+  "tool": "Python 3.12.1 (asyncio + httpx 0.28.1)",
+  "api_key_present": false,
+  "load_test": {
+    "name": "Test 1: Load Test (20 VUs, 10s ramp-up / 40s hold / 10s ramp-down)",
+    "target_url": "https://20.2.209.183.sslip.io/health",
+    "concurrency": 20,
+    "planned_duration_s": 60.0,
+    "actual_duration_s": 60.077999999999975,
+    "total_requests": 8250,
+    "success_2xx": 8250,
+    "failed": 0,
+    "error_rate_pct": 0.0,
+    "rps": 137.32148207330476,
+    "min_ms": 107.72050000002764,
+    "avg_ms": 121.65897241212173,
+    "p50_ms": 116.51240000003327,
+    "p95_ms": 130.41369000009124,
+    "p99_ms": 269.7450830000014,
+    "max_ms": 527.3253999999952,
+    "status_counts": {
+      "200": 8250
+    },
+    "stopped_early_reason": null
+  },
+  "stress_stages": [
+    {
+      "name": "10 VUs",
+      "target_url": "https://20.2.209.183.sslip.io/health",
+      "concurrency": 10,
+      "planned_duration_s": 20.0,
+      "actual_duration_s": 20.09400000000005,
+      "total_requests": 1528,
+      "success_2xx": 1528,
+      "failed": 0,
+      "error_rate_pct": 0.0,
+      "rps": 76.04259978102897,
+      "min_ms": 108.12480000004143,
+      "avg_ms": 124.77100595549719,
+      "p50_ms": 117.60769999995091,
+      "p95_ms": 127.15908500005071,
+      "p99_ms": 142.64273499996878,
+      "max_ms": 1951.2482999999747,
+      "status_counts": {
+        "200": 1528
+      },
+      "stopped_early_reason": null
+    },
+    {
+      "name": "25 VUs",
+      "target_url": "https://20.2.209.183.sslip.io/health",
+      "concurrency": 25,
+      "planned_duration_s": 20.0,
+      "actual_duration_s": 20.110000000000014,
+      "total_requests": 3182,
+      "success_2xx": 3182,
+      "failed": 0,
+      "error_rate_pct": 0.0,
+      "rps": 158.22973644952748,
+      "min_ms": 110.11970000004112,
+      "avg_ms": 139.6828786612214,
+      "p50_ms": 119.42920000001322,
+      "p95_ms": 134.11977999999178,
+      "p99_ms": 158.95576000003203,
+      "max_ms": 4615.337899999986,
+      "status_counts": {
+        "200": 3182
+      },
+      "stopped_early_reason": null
+    },
+    {
+      "name": "50 VUs",
+      "target_url": "https://20.2.209.183.sslip.io/health",
+      "concurrency": 50,
+      "planned_duration_s": 20.0,
+      "actual_duration_s": 20.139999999999986,
+      "total_requests": 4381,
+      "success_2xx": 4381,
+      "failed": 0,
+      "error_rate_pct": 0.0,
+      "rps": 217.52730883813322,
+      "min_ms": 108.04969999992409,
+      "avg_ms": 179.89174896142447,
+      "p50_ms": 120.80519999994976,
+      "p95_ms": 160.84249999994427,
+      "p99_ms": 1436.5798400000199,
+      "max_ms": 8738.988100000028,
+      "status_counts": {
+        "200": 4381
+      },
+      "stopped_early_reason": null
+    },
+    {
+      "name": "100 VUs",
+      "target_url": "https://20.2.209.183.sslip.io/health",
+      "concurrency": 100,
+      "planned_duration_s": 20.0,
+      "actual_duration_s": 20.21900000000005,
+      "total_requests": 1308,
+      "success_2xx": 1308,
+      "failed": 0,
+      "error_rate_pct": 0.0,
+      "rps": 64.69162668776876,
+      "min_ms": 107.16379999996661,
+      "avg_ms": 877.3660207186551,
+      "p50_ms": 164.03909999996813,
+      "p95_ms": 6646.984184999999,
+      "p99_ms": 15242.646819999982,
+      "max_ms": 17478.210399999967,
+      "status_counts": {
+        "200": 1308
+      },
+      "stopped_early_reason": "p95 latency 6647.0 ms > 5,000 ms"
+    }
+  ],
+  "stress_overall": {
+    "name": "Test 2 Aggregate (active stage time)",
+    "target_url": "https://20.2.209.183.sslip.io/health",
+    "concurrency": 100,
+    "planned_duration_s": 80.0,
+    "actual_duration_s": 80.5630000000001,
+    "total_requests": 10399,
+    "success_2xx": 10399,
+    "failed": 0,
+    "error_rate_pct": 0.0,
+    "rps": 129.07910579298172,
+    "min_ms": 107.16379999996661,
+    "avg_ms": 247.21814831233846,
+    "p50_ms": 120.58660000002419,
+    "p95_ms": 206.91203999999763,
+    "p99_ms": 4616.9049220000215,
+    "max_ms": 17478.210399999967,
+    "status_counts": {
+      "200": 10399
+    },
+    "stopped_early_reason": "Stopped early at 100 VUs stage (p95 latency 6647.0 ms > 5,000 ms)."
+  },
+  "stop_reason": "Stopped early at 100 VUs stage (p95 latency 6647.0 ms > 5,000 ms)."
+}

@@ -279,5 +279,34 @@ async def test_otp_registration_rec_key_isolation_and_revocation(api_app, infra,
                 json={"job_type": "pipeline_step", "payload": {"step_name": "recovered"}},
             )
             assert ok_job.status_code == 202
+
+            # 8. Security regressions: no account takeover via /register on verified OTP user
+            takeover_pw = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "name": "Attacker",
+                    "email": "alice@example.com",
+                    "password": "attacker-password-123",
+                },
+            )
+            assert takeover_pw.status_code == 409
+            assert takeover_pw.json()["error"]["code"] == "EMAIL_EXISTS"
+
+            takeover_otp = await client.post(
+                "/api/v1/auth/register",
+                json={"name": "Attacker", "email": "alice@example.com"},
+            )
+            assert takeover_otp.status_code == 409
+            assert takeover_otp.json()["error"]["code"] == "EMAIL_EXISTS"
+
+            # 9. Tenant isolation on delayed queue depth metric
+            delayed_alice = await client.post(
+                "/api/v1/jobs",
+                headers={"Authorization": f"Bearer {alice_sess}"},
+                json={"job_type": "pipeline_step", "delay_seconds": 60},
+            )
+            assert delayed_alice.status_code == 202
+            bob_metrics = (await client.get("/api/v1/metrics", headers={"X-API-Key": key2})).json()
+            assert bob_metrics["redis_queue_depths"]["delayed"] == 0
     finally:
         settings.allow_private_network_urls = orig_priv

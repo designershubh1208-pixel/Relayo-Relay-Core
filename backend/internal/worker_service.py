@@ -132,6 +132,7 @@ class WorkerService:
                 attempt=attempt,
                 worker_id=self.worker_id,
                 parent_results=job.get("parent_results") or {},
+                user_id=str(job["user_id"]) if job.get("user_id") else None,
             )
             coro = execute_job_handler(ctx)
             if timeout_sec is not None:
