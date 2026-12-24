@@ -3,6 +3,7 @@ import "./portal.css";
 import { Activity, ArrowRight, ArrowUpRight, Box as StackBox, Database, Container, CalendarClock, ChevronDown, GitBranch, Layers3, Play, RefreshCw, Workflow, Zap, Box, Clock3, ListChecks } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
+import { AuthAwareCta } from "@/components/AuthAwareCta";
 import { InteractiveCodeTabs } from "@/components/InteractiveCodeTabs";
 import { ExecutionStory } from "@/components/ExecutionStory";
 import { DotHands } from "@/components/DotHands";
@@ -39,7 +40,11 @@ export default function LandingPage() {
           <div className="matrix-copy" data-parallax="24">
             <h1><span>From request</span>to result.</h1>
             <p>Schedule, run, and monitor background jobs with Relayo, powered by Relay Core.</p>
-            <Link className="matrix-cta" href="/register">Get your API key <ArrowRight size={16} /></Link>
+            <AuthAwareCta
+              className="matrix-cta"
+              guestHref="/register"
+              guestContent={<>Get your API key <ArrowRight size={16} /></>}
+            />
           </div>
           <div className="matrix-stack" data-parallax="12">
             <span className="matrix-stack-label">Built with</span>
@@ -138,7 +143,7 @@ export default function LandingPage() {
           </div>
         </section>
         <section className="cta-section">
-          <div className="site-wrap"><div className="landing-cta"><div><div className="eyebrow hero-eyebrow"><span className="eyebrow-dot" /> RELAYO</div><h2>Ready to run your first job?</h2></div><Link className="action-primary" href="/register">Register &amp; get REC key <ArrowRight size={17} /></Link></div></div>
+          <div className="site-wrap"><div className="landing-cta"><div><div className="eyebrow hero-eyebrow"><span className="eyebrow-dot" /> RELAYO</div><h2>Ready to run your first job?</h2></div><AuthAwareCta className="action-primary" guestHref="/register" guestContent={<>Register &amp; get REC key <ArrowRight size={17} /></>} /></div></div>
         </section>
       </main>
       <Footer />

@@ -31,26 +31,30 @@ export function Navbar({ active = "home" }: { active?: "home" | "docs" }) {
         </nav>
         <div className="nav-actions">
           {loggedIn ? (
-            <Link className="nav-console" href={CONSOLE_URL}>
+            <Link className="nav-start" href={CONSOLE_URL}>
               Dashboard <ArrowUpRight size={15} />
             </Link>
           ) : (
-            <Link className="nav-console" href="/login">Login</Link>
+            <>
+              <Link className="nav-console" href="/login">Login</Link>
+              <Link className="nav-start" href="/register">Get API Key <ArrowUpRight size={15} /></Link>
+            </>
           )}
-          <Link className="nav-start" href="/register">Get API Key <ArrowUpRight size={15} /></Link>
         </div>
         <button className="menu-toggle" type="button" aria-label="Toggle navigation" aria-expanded={open} aria-controls="mobile-nav" onClick={() => setOpen(!open)}>{open ? <X size={21} /> : <Menu size={21} />}</button>
       </div>
       {open && <nav id="mobile-nav" className="mobile-nav site-wrap" aria-label="Mobile navigation">
         {links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}
         {loggedIn ? (
-          <Link href={CONSOLE_URL} onClick={() => setOpen(false)}>
+          <Link className="nav-start" href={CONSOLE_URL} onClick={() => setOpen(false)}>
             Dashboard <ArrowUpRight size={15} />
           </Link>
         ) : (
-          <Link href="/login" onClick={() => setOpen(false)}>Login</Link>
+          <>
+            <Link href="/login" onClick={() => setOpen(false)}>Login</Link>
+            <Link className="nav-start" href="/register" onClick={() => setOpen(false)}>Get API Key</Link>
+          </>
         )}
-        <Link className="nav-start" href="/register" onClick={() => setOpen(false)}>Get API Key</Link>
       </nav>}
       <div className="reading-progress" aria-hidden="true" />
     </header>

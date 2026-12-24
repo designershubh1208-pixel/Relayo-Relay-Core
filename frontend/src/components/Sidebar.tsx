@@ -160,7 +160,9 @@ export function Sidebar({
             </div>
             <div className="truncate text-[#265c42]/80">{connectedUser.email}</div>
             <div className="mt-1 font-mono text-[10px] font-semibold text-[#265c42]">
-              {connectedUser.key_preview || "Email session"} · {connectedUser.worker_slots} workers
+              {connectedUser.key_preview
+                ? `${connectedUser.key_preview} · ${connectedUser.worker_slots} workers`
+                : `${connectedUser.worker_slots} workers`}
             </div>
           </div>
         )}

@@ -394,11 +394,7 @@ export default function DashboardPage() {
             >
               <KeyRound className="h-3.5 w-3.5 text-[#385b70]" />
               <span className="hidden md:inline">
-                {connectedUser?.key_preview
-                  ? connectedUser.key_preview
-                  : sessionToken
-                    ? "Email Session"
-                    : "Connect Key"}
+                {connectedUser?.key_preview || "Connect Key"}
               </span>
             </button>
 
