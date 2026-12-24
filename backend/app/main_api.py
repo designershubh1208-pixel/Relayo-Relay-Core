@@ -22,6 +22,7 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        settings.validate_security_settings()
         pool = await init_db_pool(settings.database_url)
         applied = await run_migrations(pool)
         if applied:

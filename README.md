@@ -165,7 +165,7 @@ curl -N http://localhost:8000/api/v1/stream
 - **Recurring Cron & Interval Schedules:** `POST /api/v1/schedules`, `GET /api/v1/schedules`, `PATCH /api/v1/schedules/{id}/toggle`, `DELETE /api/v1/schedules/{id}` (supports `cron_expr` like `"*/5 * * * *"` or `interval_seconds`).
 - **Per-Job Timeouts & Callbacks:** Pass `"timeout_sec": 30` and `"callback_url": "https://your-app.com/done"` on `POST /api/v1/jobs`.
 - **Job Cancellation:** `POST /api/v1/jobs/{id}/cancel` cancels queued, scheduled, retrying, or waiting jobs.
-- **Prometheus Metrics & Optional API Key Auth:** `GET /metrics` exports Prometheus gauges; set `API_KEY` in `.env` to enforce `X-API-Key` / `Authorization: Bearer <key>` on `/api/v1/*`.
+- **Prometheus Metrics & Fail-Closed API Key Auth:** `GET /metrics` exports Prometheus gauges and requires admin authentication (`API_KEY` via `X-API-Key` / `Authorization: Bearer <key>`). Authentication fails closed by default (`REQUIRE_USER_API_KEY=true`, `ENVIRONMENT=production`). Configure `API_KEY_PEPPER` (and optionally `SESSION_SECRET`, `OTP_SECRET`) and `REDIS_PASSWORD` with strong random secrets (`>=16` chars in production). Use `--profile dev` with `docker-compose` if you need local Mailpit on `127.0.0.1:8025`, and `ENVIRONMENT=development` + `DEV_AUTH_ECHO=true` / `ALLOW_UNAUTHENTICATED_ADMIN=true` only for local dev.
 
 ---
 

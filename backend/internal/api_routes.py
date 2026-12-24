@@ -112,7 +112,7 @@ async def require_api_key(
     redis_queue: RedisQueue | None = getattr(request.app.state, "redis", None)
 
     if candidate and candidate.startswith("sess_"):
-        uid_str = verify_session_token(candidate, settings.api_key_pepper)
+        uid_str = verify_session_token(candidate, settings.get_session_secret())
         if not uid_str:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -152,7 +152,7 @@ async def require_api_key(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"code": "INVALID_API_KEY", "message": "Malformed REC API key", "field": "X-API-Key"},
             )
-        key_hash = hash_api_key(candidate, settings.api_key_pepper)
+        key_hash = hash_api_key(candidate, settings.get_api_key_pepper())
         auth = await repo.authenticate_api_key(key_hash)
         if auth is None:
             raise HTTPException(
@@ -196,13 +196,13 @@ async def require_api_key(
             )
         return AuthContext(user_id=None, is_admin=True)
 
-    if settings.require_user_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "UNAUTHORIZED", "message": "REC API key required", "field": "X-API-Key"},
-        )
+    if settings.allow_open_admin:
+        return AuthContext(user_id=None, is_admin=True)
 
-    return AuthContext(user_id=None, is_admin=True)
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"code": "UNAUTHORIZED", "message": "API key or session token required", "field": "X-API-Key"},
+    )
 
 
 @router.get("/health", response_model=HealthResponse, tags=["health"])
@@ -238,7 +238,7 @@ async def get_capabilities() -> dict:
         "engine_version": "1.0.0",
         "engine_name": "Relay Core",
         "job_types": get_allowed_job_types(),
-        "auth_enabled": bool(settings.api_key or settings.require_user_api_key),
+        "auth_enabled": not settings.allow_open_admin,
         "require_user_api_key": bool(settings.require_user_api_key),
         "multi_tenant": True,
         "key_prefix": "REC-",
@@ -263,59 +263,47 @@ async def register_user(
             detail={"code": "RATE_LIMITED", "message": "Too many registration attempts. Try again in 1 minute."},
         )
 
-    raw_key, key_hash, key_preview = generate_rec_api_key(settings.api_key_pepper)
+    if not settings.smtp_host and not settings.should_echo_dev_auth:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "EMAIL_DELIVERY_NOT_CONFIGURED",
+                "message": "Email verification service is not configured",
+            },
+        )
 
-    # Self-contained instant password registration (no external SMTP required)
+    otp_code = generate_otp_code()
+    otp_hash = hash_otp(payload.email, otp_code, settings.get_otp_secret())
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
+
     if payload.password is not None:
         pw_hash = hash_password(payload.password)
         try:
-            user_row, _key_row = await repo.register_user_with_password(
+            user_row = await repo.register_user_with_password(
                 name=payload.name,
                 email=payload.email,
                 password_hash=pw_hash,
-                key_name="Primary Key",
-                key_hash=key_hash,
-                key_preview=key_preview,
+                otp_hash=otp_hash,
+                otp_expires_at=expires_at,
             )
         except JobStateConflictError as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={"code": "EMAIL_EXISTS", "message": str(exc), "field": "email"},
             ) from exc
-
-        sess_token = create_session_token(str(user_row["id"]), settings.api_key_pepper)
-        log_event(logger, logging.INFO, f"Registered account {payload.email} (instant password auth)")
-        return RegisterResponse(
-            user_id=user_row["id"],
-            name=user_row["name"],
-            email=user_row["email"],
-            key_preview=key_preview,
-            delivery="instant",
-            expires_in_minutes=0,
-            verified=True,
-            worker_slots=int(user_row.get("worker_slots", 3)),
-            api_key=raw_key,
-            session_token=sess_token,
-            message="Account created. Copy your unique REC-XXXXXXXXXXXX API key and paste it into the Control Plane.",
-        )
-
-    # Email #1: Generate & send 6-digit OTP only (API key is generated and emailed AFTER verification)
-    otp_code = generate_otp_code()
-    otp_hash = hash_otp(payload.email, otp_code, settings.api_key_pepper)
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
-
-    try:
-        user_row = await repo.register_user_with_otp(
-            name=payload.name,
-            email=payload.email,
-            otp_hash=otp_hash,
-            otp_expires_at=expires_at,
-        )
-    except JobStateConflictError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "EMAIL_EXISTS", "message": str(exc), "field": "email"},
-        ) from exc
+    else:
+        try:
+            user_row = await repo.register_user_with_otp(
+                name=payload.name,
+                email=payload.email,
+                otp_hash=otp_hash,
+                otp_expires_at=expires_at,
+            )
+        except JobStateConflictError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "EMAIL_EXISTS", "message": str(exc), "field": "email"},
+            ) from exc
 
     sent_smtp = False
     if settings.smtp_host:
@@ -346,6 +334,7 @@ async def register_user(
         email=user_row["email"],
         delivery="smtp" if sent_smtp else "dev_console",
         expires_in_minutes=settings.otp_ttl_minutes,
+        verified=False,
         message=(
             f"A 6-digit verification OTP has been sent to {payload.email}."
             if sent_smtp
@@ -370,13 +359,17 @@ async def login_user(
         )
 
     user = await repo.get_user_by_email(payload.email)
-    if user is None or not verify_password(payload.password, user.get("password_hash")):
+    if (
+        user is None
+        or user.get("verified_at") is None
+        or not verify_password(payload.password, user.get("password_hash"))
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "INVALID_CREDENTIALS", "message": "Invalid email or password", "field": "password"},
         )
 
-    sess_token = create_session_token(str(user["id"]), settings.api_key_pepper)
+    sess_token = create_session_token(str(user["id"]), settings.get_session_secret())
     keys = await repo.list_user_api_keys(user["id"])
     return LoginResponse(
         user_id=user["id"],
@@ -402,7 +395,7 @@ async def verify_otp(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"code": "RATE_LIMITED", "message": "Too many OTP verification attempts. Try again in 1 minute."},
         )
-    otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
+    otp_hash = hash_otp(payload.email, payload.otp, settings.get_otp_secret())
     try:
         user_row = await repo.verify_email_otp(
             email=payload.email,
@@ -414,7 +407,7 @@ async def verify_otp(
             detail={"code": "INVALID_OTP", "message": str(exc), "field": "otp"},
         ) from exc
 
-    sess_token = create_session_token(str(user_row["id"]), settings.api_key_pepper)
+    sess_token = create_session_token(str(user_row["id"]), settings.get_session_secret())
     return VerifyOtpResponse(
         verified=True,
         user_id=user_row["id"],
@@ -443,6 +436,15 @@ async def request_login_otp(
             detail={"code": "RATE_LIMITED", "message": "Too many login OTP requests. Try again in 1 minute."},
         )
 
+    if not settings.smtp_host and not settings.should_echo_dev_auth:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "EMAIL_DELIVERY_NOT_CONFIGURED",
+                "message": "Email login service is not configured",
+            },
+        )
+
     user = await repo.get_user_by_email(payload.email)
     if user is None or user.get("verified_at") is None:
         raise HTTPException(
@@ -455,7 +457,7 @@ async def request_login_otp(
         )
 
     otp_code = generate_otp_code()
-    otp_hash = hash_otp(payload.email, otp_code, settings.api_key_pepper)
+    otp_hash = hash_otp(payload.email, otp_code, settings.get_otp_secret())
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.otp_ttl_minutes)
     await repo.create_login_otp(
         user_id=user["id"],
@@ -509,7 +511,7 @@ async def verify_login_otp(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"code": "RATE_LIMITED", "message": "Too many OTP verification attempts. Try again in 1 minute."},
         )
-    otp_hash = hash_otp(payload.email, payload.otp, settings.api_key_pepper)
+    otp_hash = hash_otp(payload.email, payload.otp, settings.get_otp_secret())
     try:
         user_row = await repo.verify_login_otp(email=payload.email, otp_hash=otp_hash)
     except JobNotFoundError as exc:
@@ -523,7 +525,7 @@ async def verify_login_otp(
             detail={"code": "INVALID_OTP", "message": str(exc), "field": "otp"},
         ) from exc
 
-    sess_token = create_session_token(str(user_row["id"]), settings.api_key_pepper)
+    sess_token = create_session_token(str(user_row["id"]), settings.get_session_secret())
     keys = await repo.list_user_api_keys(user_row["id"])
     return LoginResponse(
         user_id=user_row["id"],
@@ -556,7 +558,7 @@ async def get_auth_me(
     active_count = await repo.count_active_user_api_keys(auth.user_id)
     settings = get_settings()
     refreshed_token = (
-        create_session_token(str(auth.user_id), settings.api_key_pepper)
+        create_session_token(str(auth.user_id), settings.get_session_secret())
         if auth.key_id is None
         else None
     )
@@ -592,7 +594,7 @@ async def verify_key_and_start_workers(
             },
         )
 
-    key_hash = hash_api_key(candidate, settings.api_key_pepper)
+    key_hash = hash_api_key(candidate, settings.get_api_key_pepper())
     auth = await repo.authenticate_api_key(key_hash)
     if auth is None:
         raise HTTPException(
@@ -640,7 +642,7 @@ async def create_api_key(
             detail={"code": "TENANT_KEY_REQUIRED", "message": "Authenticate with a user account to manage keys"},
         )
     settings = get_settings()
-    raw_key, key_hash, key_preview = generate_rec_api_key(settings.api_key_pepper)
+    raw_key, key_hash, key_preview = generate_rec_api_key(settings.get_api_key_pepper())
     row = await repo.create_user_api_key(
         user_id=auth.user_id,
         name=payload.name,
@@ -687,7 +689,15 @@ async def delete_revoke_api_key(
 
 
 @router.get("/metrics", tags=["observability"])
-async def prometheus_metrics(repo: JobRepository = Depends(get_repo)) -> PlainTextResponse:
+async def prometheus_metrics(
+    auth: AuthContext = Depends(require_api_key),
+    repo: JobRepository = Depends(get_repo),
+) -> PlainTextResponse:
+    if not auth.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "ADMIN_REQUIRED", "message": "Admin credentials required for cluster metrics"},
+        )
     snap = await repo.get_metrics_snapshot()
     lines = [
         "# HELP task_scheduler_jobs_total Number of jobs grouped by status",

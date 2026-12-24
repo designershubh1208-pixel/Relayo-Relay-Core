@@ -47,10 +47,10 @@ class JobRepository:
         name: str,
         email: str,
         password_hash: str,
-        key_name: str,
-        key_hash: str,
-        key_preview: str,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        otp_hash: str,
+        otp_expires_at: datetime,
+    ) -> dict[str, Any]:
+        """Store password hash on an unverified user and create a verification OTP (OTP-gated)."""
         clean_email = email.strip().lower()
         clean_name = name.strip()
         async with self.pool.acquire() as conn:
@@ -59,14 +59,14 @@ class JobRepository:
                     "SELECT * FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE",
                     clean_email,
                 )
-                if existing is not None and (existing.get("password_hash") or existing.get("verified_at") is not None):
+                if existing is not None and existing.get("verified_at") is not None:
                     raise JobStateConflictError("An account with this email already exists. Please sign in.")
 
                 if existing is None:
                     user_row = await conn.fetchrow(
                         """
-                        INSERT INTO users (name, email, password_hash, verified_at)
-                        VALUES ($1, $2, $3, NOW())
+                        INSERT INTO users (name, email, password_hash)
+                        VALUES ($1, $2, $3)
                         RETURNING *
                         """,
                         clean_name,
@@ -79,7 +79,6 @@ class JobRepository:
                         UPDATE users
                         SET name = $2,
                             password_hash = $3,
-                            verified_at = COALESCE(verified_at, NOW()),
                             updated_at = NOW()
                         WHERE id = $1
                         RETURNING *
@@ -89,18 +88,16 @@ class JobRepository:
                         password_hash,
                     )
 
-                key_row = await conn.fetchrow(
+                await conn.execute(
                     """
-                    INSERT INTO api_keys (user_id, name, key_hash, key_preview, activated_at)
-                    VALUES ($1, $2, $3, $4, NOW())
-                    RETURNING *
+                    INSERT INTO email_otps (user_id, otp_hash, expires_at)
+                    VALUES ($1, $2, $3)
                     """,
                     user_row["id"],
-                    key_name,
-                    key_hash,
-                    key_preview,
+                    otp_hash,
+                    otp_expires_at,
                 )
-        return dict(user_row), dict(key_row)
+        return dict(user_row)
 
     async def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         async with self.pool.acquire() as conn:

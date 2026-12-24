@@ -23,9 +23,22 @@ def is_rec_api_key_format(candidate: str) -> bool:
     return len(suffix) == REC_KEY_RANDOM_LEN and all(ch in REC_KEY_ALPHABET for ch in suffix)
 
 
-def hash_api_key(raw_key: str, pepper: str) -> str:
+def _derive_hmac_key(secret: str, context: str) -> bytes:
+    """Derive a domain-separated 32-byte key from a configured secret."""
+    clean = (secret or "").strip()
+    if not clean:
+        raise ValueError(f"Cryptographic secret for '{context}' must not be empty")
     return hmac.new(
-        pepper.encode("utf-8"),
+        clean.encode("utf-8"),
+        f"relayo:{context}:v1".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+
+
+def hash_api_key(raw_key: str, pepper: str) -> str:
+    key = _derive_hmac_key(pepper, "api-key")
+    return hmac.new(
+        key,
         raw_key.strip().encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
@@ -64,22 +77,27 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     return hmac.compare_digest(candidate, expected)
 
 
-def create_session_token(user_id: str, pepper: str, ttl_sec: int = DEFAULT_SESSION_TTL_SEC) -> str:
+def create_session_token(user_id: str, secret: str, ttl_sec: int = DEFAULT_SESSION_TTL_SEC) -> str:
+    signing_key = _derive_hmac_key(secret, "session")
     payload = {"uid": user_id, "exp": int(time.time()) + ttl_sec}
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    sig = hmac.new(pepper.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    sig = hmac.new(signing_key, b64.encode("ascii"), hashlib.sha256).hexdigest()
     return f"{SESSION_TOKEN_PREFIX}{b64}.{sig}"
 
 
-def verify_session_token(token: str, pepper: str) -> str | None:
+def verify_session_token(token: str, secret: str) -> str | None:
     if not token.startswith(SESSION_TOKEN_PREFIX):
         return None
     body = token[len(SESSION_TOKEN_PREFIX):]
     if "." not in body:
         return None
     b64, sig = body.split(".", 1)
-    expected_sig = hmac.new(pepper.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    try:
+        signing_key = _derive_hmac_key(secret, "session")
+    except ValueError:
+        return None
+    expected_sig = hmac.new(signing_key, b64.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return None
     try:
@@ -97,10 +115,11 @@ def generate_otp_code() -> str:
     return f"{secrets.randbelow(900000) + 100000:06d}"
 
 
-def hash_otp(email: str, otp_code: str, pepper: str) -> str:
+def hash_otp(email: str, otp_code: str, secret: str) -> str:
+    otp_key = _derive_hmac_key(secret, "otp")
     msg = f"{email.strip().lower()}:{otp_code.strip()}"
     return hmac.new(
-        pepper.encode("utf-8"),
+        otp_key,
         msg.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()

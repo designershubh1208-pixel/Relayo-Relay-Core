@@ -16,12 +16,16 @@ from backend.internal.worker_service import WorkerService
 async def test_ssrf_blocks_private_and_metadata_urls() -> None:
     blocked_urls = [
         "http://169.254.169.254/latest/meta-data/",
+        "http://168.63.129.16/machine?comp=goalstate",
+        "http://100.64.0.1/internal",
+        "http://[::ffff:168.63.129.16]/",
         "http://127.0.0.1:8000/health",
         "http://localhost:5432/",
         "http://10.0.0.5/internal",
         "http://192.168.1.1/admin",
         "http://postgres:5432/",
         "http://redis:6379/",
+        "http://mailpit:8025/api/v1/messages",
         "ftp://example.com/file",
     ]
     for url in blocked_urls:
@@ -179,17 +183,32 @@ async def test_otp_registration_rec_key_isolation_and_revocation(api_app, infra,
             ok_second = await client.get("/api/v1/jobs", headers={"X-API-Key": second_raw})
             assert ok_second.status_code == 200
 
-            # 6. Zero-SMTP password registration, login, duplicate email 409, and session key management
+            # 6. OTP-gated password registration, login blocking before verification, duplicate email 409, and session key management
             pw_reg = await client.post(
                 "/api/v1/auth/register",
                 json={"name": "Charlie", "email": "charlie@example.com", "password": "strong-password-123"},
             )
             assert pw_reg.status_code == 200
             pw_data = pw_reg.json()
-            assert pw_data["verified"] is True
-            assert pw_data["delivery"] == "instant"
-            charlie_key = pw_data["api_key"]
-            assert charlie_key and is_rec_api_key_format(charlie_key)
+            assert pw_data["verified"] is False
+            assert pw_data["api_key"] is None
+            assert pw_data["session_token"] is None
+            charlie_otp = pw_data["dev_otp"]
+            assert charlie_otp
+
+            # Cannot sign in before OTP verification
+            unverified_login = await client.post(
+                "/api/v1/auth/login",
+                json={"email": "charlie@example.com", "password": "strong-password-123"},
+            )
+            assert unverified_login.status_code == 401
+
+            ver_charlie = await client.post(
+                "/api/v1/auth/verify-otp",
+                json={"email": "charlie@example.com", "otp": charlie_otp},
+            )
+            assert ver_charlie.status_code == 200
+            assert ver_charlie.json()["verified"] is True
 
             dup = await client.post(
                 "/api/v1/auth/register",
@@ -210,7 +229,6 @@ async def test_otp_registration_rec_key_isolation_and_revocation(api_app, infra,
             assert login_ok.status_code == 200
             sess = login_ok.json()["session_token"]
             assert sess.startswith("sess_")
-            assert len(login_ok.json()["keys"]) == 1
 
             # Create key using session token
             extra = await client.post(

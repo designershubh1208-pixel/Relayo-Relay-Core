@@ -219,10 +219,10 @@ async def handle_send_email(ctx: JobContext) -> dict[str, Any]:
     body_text = str(ctx.payload.get("body", ""))
     html_body = ctx.payload.get("html")
 
-    if not recipient or "@" not in recipient:
+    if not recipient or "@" not in recipient or "\r" in recipient or "\n" in recipient:
         raise ValueError("Payload 'to' must be a valid email address")
-    if not subject:
-        raise ValueError("Payload 'subject' must not be empty")
+    if not subject or "\r" in subject or "\n" in subject:
+        raise ValueError("Payload 'subject' must not be empty or contain line breaks")
 
     settings = get_settings()
     if not settings.smtp_host:
@@ -237,7 +237,7 @@ async def handle_send_email(ctx: JobContext) -> dict[str, Any]:
         user=settings.smtp_user,
         password=settings.smtp_password,
         use_tls=settings.smtp_use_tls,
-        sender=str(ctx.payload.get("from", settings.smtp_from)),
+        sender=settings.smtp_from,
         recipient=recipient,
         subject=subject,
         body_text=body_text,
