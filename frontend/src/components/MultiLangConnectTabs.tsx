@@ -17,7 +17,7 @@ const LANG_TABS: LangTab[] = [
     label: "cURL",
     category: "CLI / REST",
     title: "Submit a job via cURL with your REC API key",
-    code: `curl -X POST https://api.your-azure-engine.com/api/v1/jobs \\
+    code: `curl -X POST https://your-relayo-domain/api/v1/jobs \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: REC-XXXXXXXXXXXX" \\
   -d '{
@@ -36,7 +36,7 @@ const LANG_TABS: LangTab[] = [
     label: "JavaScript (fetch)",
     category: "Browser / Node 18+",
     title: "relayoClient.js (Built-in Fetch)",
-    code: `const RELAYO_URL = process.env.RELAYO_API_URL || "https://api.your-azure-engine.com";
+    code: `const RELAYO_URL = process.env.RELAYO_API_URL || "https://your-relayo-domain";
 const RELAYO_KEY = process.env.RELAYO_API_KEY; // REC-XXXXXXXXXXXX
 
 export async function enqueueJob(jobType, payload, opts = {}) {
@@ -67,7 +67,7 @@ export async function enqueueJob(jobType, payload, opts = {}) {
     code: `import axios from "axios";
 
 const relayo = axios.create({
-  baseURL: process.env.RELAYO_API_URL ?? "https://api.your-azure-engine.com",
+  baseURL: process.env.RELAYO_API_URL ?? "https://your-relayo-domain",
   headers: {
     "X-API-Key": process.env.RELAYO_API_KEY!, // REC-XXXXXXXXXXXX
     "Content-Type": "application/json",

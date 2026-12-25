@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Layers3, Lock, ShieldCheck, Terminal, Workflow, Zap } from "lucide-react";
+import { ApiQuickstartTabs } from "@/components/ApiQuickstartTabs";
 import { DocsWorkspace } from "@/components/DocsWorkspace";
 import "../portal.css";
 import "./docs.css";
@@ -174,7 +175,7 @@ export default function DocsPage() {
           <div id="quickstart--example-first-job" data-toc="Submit first job" className="doc-example">
             <CodeBlock
               title="Submit your first job"
-              code={`curl -X POST http://localhost:8000/api/v1/jobs \\
+              code={`curl -X POST https://your-relayo-domain/api/v1/jobs \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: REC-XXXXXXXXXXXX" \\
   -d '{
@@ -265,7 +266,7 @@ curl http://localhost:8000/api/v1/capabilities`}
             cryptographically random Base58 characters). Plaintext keys are never saved in the
             database—only their{" "}
             <code className="font-mono">HMAC-SHA256</code> digest and a masked preview (e.g.,{" "}
-            <code className="font-mono">REC-7Kp9••••M4qZ</code>) are stored in PostgreSQL.
+            <code className="font-mono">REC-XXXX••••XXXX</code>) are stored in PostgreSQL.
           </p>
 
           <h2 id="authentication--headers" data-toc="Sending your API key" className="doc-subtitle">
@@ -282,13 +283,13 @@ curl http://localhost:8000/api/v1/capabilities`}
             <CodeBlock
               title="Supported Authentication Headers"
               code={`# Option 1: X-API-Key header (recommended)
-X-API-Key: REC-7Kp9aB2xM4qZ
+X-API-Key: REC-XXXXXXXXXXXX
 
 # Option 2: Authorization Bearer header
-Authorization: Bearer REC-7Kp9aB2xM4qZ
+Authorization: Bearer REC-XXXXXXXXXXXX
 
 # Option 3: SSE EventSource query string
-GET /api/v1/stream?api_key=REC-7Kp9aB2xM4qZ`}
+GET /api/v1/stream?api_key=REC-XXXXXXXXXXXX`}
             />
           </div>
 
@@ -393,7 +394,7 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string,
           <div id="workflows-dags--example-dag" data-toc="Submit a Diamond DAG" className="doc-example">
             <CodeBlock
               title="POST /api/v1/dags (Extract -> Enrich + Score -> Publish Report)"
-              code={`curl -X POST http://localhost:8000/api/v1/dags \\
+              code={`curl -X POST https://your-relayo-domain/api/v1/dags \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: REC-XXXXXXXXXXXX" \\
   -d '{
@@ -503,9 +504,79 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string,
             multi-tenant mode, and return structured errors.
           </p>
 
+          <h2 id="api-reference--quickstart" data-toc="Quickstart: Send Your First Job" className="doc-subtitle">
+            Quickstart: Send Your First Job
+          </h2>
+          <p className="text-xs leading-relaxed text-neutral-600">
+            Send a background task to <code className="font-mono text-primary-600">POST /api/v1/jobs</code>{" "}
+            with your <code className="font-mono text-primary-600">X-API-Key</code> header and an{" "}
+            <code className="font-mono text-primary-600">idempotency_key</code> so retries never create
+            duplicate work.
+          </p>
+          <div id="api-reference--example-quickstart" data-toc="First job snippets" className="doc-example">
+            <ApiQuickstartTabs />
+          </div>
+          <div id="api-reference--example-202" className="doc-example">
+            <CodeBlock
+              title="202 Accepted JSON Response (or 200 OK if deduplicated)"
+              language="json"
+              code={`{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "job_type": "generate_report",
+  "status": "QUEUED",
+  "priority": 20,
+  "idempotency_key": "daily-summary-2026-12-25",
+  "attempts": 0,
+  "max_retries": 3,
+  "deduplicated": false,
+  "created_at": "2026-12-25T10:00:00Z"
+}`}
+            />
+          </div>
+          <p className="text-xs leading-relaxed text-neutral-600">
+            Relay Core responds with <code className="font-mono font-semibold text-primary-600">202 Accepted</code>{" "}
+            when a new job is enqueued. If a job with the same{" "}
+            <code className="font-mono">idempotency_key</code> already exists for your tenant, it returns{" "}
+            <code className="font-mono font-semibold text-primary-600">200 OK</code> with{" "}
+            <code className="font-mono">&quot;deduplicated&quot;: true</code> and returns the existing job.
+          </p>
+
           <h2 id="api-reference--details" data-toc="Endpoints" className="doc-subtitle">
             Endpoints
           </h2>
+          <div
+            id="api-reference--auth-notes"
+            data-toc="Auth & security notes"
+            className="rounded-xl border border-neutral-200 bg-[#f8faf9] p-4"
+          >
+            <div className="flex items-center gap-2 text-xs font-bold text-neutral-950">
+              <ShieldCheck className="h-4 w-4 text-primary-500" />
+              Authentication &amp; Security Notes
+            </div>
+            <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-neutral-700">
+              <li>
+                <strong className="text-neutral-950">Pre-auth endpoints (no API key required):</strong>{" "}
+                <code className="font-mono text-primary-600">POST /api/v1/auth/register</code> and{" "}
+                <code className="font-mono text-primary-600">POST /api/v1/auth/verify-otp</code>{" "}
+                (along with public <code className="font-mono">GET /health</code> and{" "}
+                <code className="font-mono">GET /api/v1/capabilities</code>).
+              </li>
+              <li>
+                <strong className="text-neutral-950">Tenant-scoped endpoints (require header{" "}
+                <code className="font-mono text-primary-600">X-API-Key: REC-XXXXXXXXXXXX</code>):</strong>{" "}
+                All other <code className="font-mono">/api/v1/*</code> endpoints. Data, queues, reports,
+                and SSE events are strictly isolated per tenant.
+              </li>
+              <li>
+                <strong className="text-neutral-950">Admin-only endpoint (requires server master{" "}
+                <code className="font-mono text-primary-600">API_KEY</code>, not tenant{" "}
+                <code className="font-mono">REC-...</code> keys):</strong>{" "}
+                <code className="font-mono text-primary-600">GET /metrics</code> exposes cluster-wide
+                Prometheus metrics and rejects tenant keys with <code className="font-mono">403 Forbidden</code>.
+              </li>
+            </ul>
+          </div>
+
           <div className="overflow-x-auto rounded-xl border border-neutral-200">
             <table className="w-full text-left text-xs">
               <thead className="bg-neutral-50 text-neutral-600">
@@ -517,34 +588,76 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string,
               </thead>
               <tbody className="divide-y divide-neutral-200 bg-white text-neutral-700">
                 {[
-                  ["POST /api/v1/auth/register", "200", "Register with name & email; sends Email #1 with 6-digit verification OTP"],
-                  ["POST /api/v1/auth/verify-otp", "200 / 400", "Verify OTP, generate REC-XXXXXXXXXXXX key, and send Email #2 with the key"],
-                  ["POST /api/v1/auth/verify-key", "200 / 401", "Verify REC-... key from Dashboard popup and activate 3 tenant workers"],
-                  ["GET /api/v1/keys", "200", "List user API keys with generated, last-used, and revoked timestamps"],
-                  ["POST /api/v1/keys", "201", "Generate an additional REC-XXXXXXXXXXXX API key (raw key shown once)"],
-                  ["POST /api/v1/keys/{id}/revoke", "200", "Revoke an API key and invalidate its Redis cache immediately"],
-                  ["POST /api/v1/jobs", "202 / 200", "Submit job (returns 200 OK if deduplicated via idempotency_key)"],
-                  ["GET /api/v1/jobs", "200", "List & filter tenant jobs (?status=QUEUED&search=order&limit=50)"],
-                  ["GET /api/v1/jobs/{id}", "200 / 404", "Inspect job state, payload, result, and DAG parents/children"],
-                  ["POST /api/v1/jobs/{id}/cancel", "200 / 409", "Cancel PENDING, WAITING_FOR_DEPS, SCHEDULED, QUEUED, or RETRYING job"],
-                  ["POST /api/v1/dags", "202 / 400", "Submit multi-node DAG with automatic cycle rejection (CYCLE_DETECTED)"],
-                  ["GET /api/v1/reports/{filename}", "200 / 404", "Download CSV or JSON artifact generated by generate_report"],
-                  ["POST /api/v1/schedules", "201 / 409", "Create recurring cron (*/5 * * * *) or interval_seconds schedule"],
-                  ["PATCH /api/v1/schedules/{id}/toggle", "200", "Pause or resume an existing recurring schedule"],
-                  ["POST /api/v1/dlq/{id}/replay", "200 / 409", "Re-enqueue a DEAD_LETTER job with reset attempt counter"],
-                  ["DELETE /api/v1/dlq/{id}", "204", "Dismiss a resolved Dead-Letter Queue record"],
-                  ["GET /api/v1/stream", "200 SSE", "Real-time tenant-filtered Server-Sent Events stream for metrics & transitions"],
-                  ["GET /metrics", "200", "Prometheus text exposition metrics (jobs, queue depth, workers, DLQ)"],
-                ].map(([ep, code, desc]) => (
+                  ["POST /api/v1/auth/register", "200", "Register with name & email; sends Email #1 with 6-digit verification OTP", null],
+                  ["POST /api/v1/auth/verify-otp", "200 / 400", "Verify OTP, generate REC-XXXXXXXXXXXX key, and send Email #2 with the key", null],
+                  ["POST /api/v1/auth/verify-key", "200 / 401", "Verify REC-... key from Dashboard popup and activate 3 tenant workers", null],
+                  ["GET /api/v1/keys", "200", "List user API keys with generated, last-used, and revoked timestamps", null],
+                  ["POST /api/v1/keys", "201", "Generate an additional REC-XXXXXXXXXXXX API key (raw key shown once)", null],
+                  ["POST /api/v1/keys/{id}/revoke", "200", "Revoke an API key and invalidate its Redis cache immediately", null],
+                  ["POST /api/v1/jobs", "202 / 200", "Submit job (returns 200 OK if deduplicated via idempotency_key)", null],
+                  ["GET /api/v1/jobs", "200", "List & filter tenant jobs (?status=QUEUED&search=order&limit=50)", null],
+                  ["GET /api/v1/jobs/{id}", "200 / 404", "Inspect job state, payload, result, and DAG parents/children", null],
+                  ["POST /api/v1/jobs/{id}/cancel", "200 / 409", "Cancel PENDING, WAITING_FOR_DEPS, SCHEDULED, QUEUED, or RETRYING job", null],
+                  ["POST /api/v1/dags", "202 / 400", "Submit multi-node DAG with automatic cycle rejection (CYCLE_DETECTED)", null],
+                  [
+                    "GET /api/v1/reports/{filename}",
+                    "200 / 404",
+                    "Download CSV or JSON artifact generated by generate_report",
+                    "Scoped to the authenticated tenant—requests for another tenant's report return 404.",
+                  ],
+                  ["POST /api/v1/schedules", "201 / 409", "Create recurring cron (*/5 * * * *) or interval_seconds schedule", null],
+                  ["PATCH /api/v1/schedules/{id}/toggle", "200", "Pause or resume an existing recurring schedule", null],
+                  ["POST /api/v1/dlq/{id}/replay", "200 / 409", "Re-enqueue a DEAD_LETTER job with reset attempt counter", null],
+                  ["DELETE /api/v1/dlq/{id}", "204", "Dismiss a resolved Dead-Letter Queue record", null],
+                  ["GET /api/v1/stream", "200 SSE", "Real-time tenant-filtered Server-Sent Events stream for metrics & transitions", null],
+                  ["GET /metrics", "200", "Prometheus text exposition metrics (jobs, queue depth, workers, DLQ)", null],
+                ].map(([ep, code, desc, note]) => (
                   <tr key={ep}>
                     <td className="px-4 py-2.5 font-mono font-semibold text-primary-600">{ep}</td>
                     <td className="px-4 py-2.5 font-mono text-neutral-600">{code}</td>
-                    <td className="px-4 py-2.5">{desc}</td>
+                    <td className="px-4 py-2.5">
+                      <div>{desc}</div>
+                      {note && <div className="mt-1 text-[11px] text-neutral-500">{note}</div>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          <h2 id="api-reference--sse" data-toc="SSE stream" className="doc-subtitle">
+            Server-Sent Events (GET /api/v1/stream)
+          </h2>
+          <p className="text-xs leading-relaxed text-neutral-600">
+            Connect with <code className="font-mono text-primary-600">EventSource</code> using{" "}
+            <code className="font-mono">?api_key=REC-XXXXXXXXXXXX</code> (or send{" "}
+            <code className="font-mono">X-API-Key</code> from a server client) to receive live,
+            tenant-filtered <code className="font-mono">metrics_snapshot</code> updates and job
+            lifecycle events (<code className="font-mono">job_state_changed</code>,{" "}
+            <code className="font-mono">job_lease_reclaimed</code>,{" "}
+            <code className="font-mono">worker_heartbeat</code>).
+          </p>
+          <div id="api-reference--example-sse" data-toc="SSE frame example" className="doc-example">
+            <CodeBlock
+              title="Example SSE Stream Frames (text/event-stream)"
+              language="text"
+              code={`id: 1735120800-1
+event: job_state_changed
+data: {"type":"job_state_changed","timestamp":"2026-12-25T10:00:00Z","data":{"job_id":"550e8400-e29b-41d4-a716-446655440000","job_type":"generate_report","from_status":"QUEUED","to_status":"RUNNING"}}
+
+id: 1735120801-2
+event: metrics_snapshot
+data: {"timestamp":"2026-12-25T10:00:01Z","queue_depth":0,"throughput_per_sec":1.2,"status_counts":{"QUEUED":0,"RUNNING":1,"COMPLETED":14}}`}
+            />
+          </div>
+          <p className="text-xs leading-relaxed text-neutral-600">
+            <strong className="text-neutral-900">Automatic reconnection:</strong> If the stream drops,
+            standard <code className="font-mono">EventSource</code> clients automatically reconnect
+            after a short backoff (sending <code className="font-mono">Last-Event-ID</code> when an{" "}
+            <code className="font-mono">id:</code> is present). Upon reconnect, Relay Core immediately
+            emits a fresh <code className="font-mono">metrics_snapshot</code> frame so your UI catches
+            up without manual polling.
+          </p>
 
           <h2 id="api-reference--errors" data-toc="Error format" className="doc-subtitle">
             Standard error response format
@@ -552,6 +665,7 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string,
           <div id="api-reference--example-err" data-toc="Error JSON" className="doc-example">
             <CodeBlock
               title="HTTP 400 / 401 / 404 / 409 / 429 Error Envelope"
+              language="json"
               code={`{
   "error": {
     "code": "SSRF_BLOCKED",
@@ -560,6 +674,30 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string,
   }
 }`}
             />
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-neutral-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-neutral-50 text-neutral-600">
+                <tr className="border-b border-neutral-200">
+                  <th className="px-4 py-2.5">HTTP Status</th>
+                  <th className="px-4 py-2.5">Meaning</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200 bg-white text-neutral-700">
+                {[
+                  ["400", "Invalid payload, validation error, invalid OTP, SSRF-blocked URL, or DAG cycle detected."],
+                  ["401", "Missing, malformed, unverified, or revoked X-API-Key / Bearer token."],
+                  ["404", "Requested job, DAG parent, schedule, report file, API key, or DLQ item was not found for your tenant."],
+                  ["409", "Resource state conflict (e.g., cancelling a finished job, replaying a non-DLQ job, or duplicate schedule/email)."],
+                  ["429", "Per-key sliding-window rate limit exceeded (default 120 requests/minute)."],
+                ].map(([status, meaning]) => (
+                  <tr key={status}>
+                    <td className="px-4 py-2 font-mono font-semibold text-primary-600">{status}</td>
+                    <td className="px-4 py-2">{meaning}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
 
@@ -630,7 +768,7 @@ CORS_ORIGINS=https://your-app.vercel.app`}
           <div className="rounded-xl border border-neutral-200 bg-[#f8faf9] p-4 text-xs text-neutral-700">
             Set Root Directory to <code className="font-mono font-semibold">frontend</code> on Vercel and configure:
             <ul className="mt-2 list-disc space-y-1 pl-5 font-mono text-[11px] text-primary-700">
-              <li>NEXT_PUBLIC_API_URL=https://api.your-domain.com</li>
+              <li>NEXT_PUBLIC_API_URL=https://your-relayo-domain</li>
             </ul>
           </div>
         </section>

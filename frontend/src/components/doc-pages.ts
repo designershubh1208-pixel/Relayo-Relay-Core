@@ -52,8 +52,8 @@ export const DOC_PAGES = [
     title: "API & SSE reference",
     group: "Reference",
     description:
-      "Full REST endpoints, sample JSON responses, Server-Sent Events stream format, Prometheus metrics, and error codes.",
-    keywords: "rest endpoints sse stream events errors 400 401 404 409 429 prometheus",
+      "Quickstart snippets, auth & security notes, full REST endpoints, Server-Sent Events stream format, Prometheus metrics, and error codes.",
+    keywords: "rest endpoints sse stream events errors 400 401 404 409 429 prometheus quickstart auth security curl fetch python idempotency",
   },
   {
     id: "state-machine",
