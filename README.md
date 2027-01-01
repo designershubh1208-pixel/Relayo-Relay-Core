@@ -62,7 +62,7 @@ WAITING_FOR_DEPS      SCHEDULED           QUEUED <--------------+
 
 ## Quick Start (One-Command Docker Compose)
 
-Start all 8 services (`postgres`, `redis`, `api`, `scheduler`, `worker-1`, `worker-2`, `worker-3`, `ui`):
+Start all services (`postgres`, `db-backup`, `redis`, `api`, `scheduler`, `worker-1`, `worker-2`, `worker-3`, `ui`):
 
 ```bash
 cp .env.example .env
@@ -80,6 +80,58 @@ Stop all services:
 ```bash
 docker compose down
 ```
+
+### Off-VM PostgreSQL Backups
+
+The `db-backup` service starts with the Compose stack, takes a backup immediately, and repeats every 24 hours. It writes a PostgreSQL custom-format dump (compressed by `pg_dump`), encrypts it with [age](https://age-encryption.org/), and uploads only the encrypted file to an S3-compatible bucket. Backups are uploaded under `postgres/` by default; failed runs are logged and retried at the next interval.
+
+Create an age key pair on a trusted machine with `age-keygen`. Keep the private identity somewhere separate from the VM and backup bucket, and configure the public recipient and off-VM storage credentials in the deployment environment before starting the stack:
+
+| Variable | Purpose |
+| --- | --- |
+| `BACKUP_S3_BUCKET` | Required bucket name in off-VM storage. |
+| `BACKUP_AGE_RECIPIENT` | Required age public recipient (`age1...`) used to encrypt backups. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Credentials allowed to upload to the bucket; use the storage provider's equivalent credentials for S3-compatible services. |
+| `AWS_REGION` | Bucket region (defaults to `us-east-1`). |
+| `BACKUP_S3_PREFIX` | Object key prefix (defaults to `postgres`). |
+| `BACKUP_S3_ENDPOINT` | Optional S3-compatible endpoint URL. |
+| `BACKUP_INTERVAL_SECONDS` | Backup interval in seconds (defaults to `86400`). |
+
+The database connection uses the existing `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` values. Give the backup credentials upload-only access to the backup bucket, enable bucket versioning/lifecycle retention as appropriate, and monitor the `db-backup` container logs for failed uploads.
+
+#### Restore and verify in a clean database container
+
+Use the age private identity retained off-VM. The following restores an encrypted backup into a separate, empty PostgreSQL container without writing a plaintext dump to disk; it leaves the production database untouched. Set `BACKUP_FILE` to the downloaded `.dump.age` object and use the database name and user from the deployment.
+
+```bash
+set -euo pipefail
+export POSTGRES_USER=scheduler
+export POSTGRES_DB=task_scheduler
+export RESTORE_POSTGRES_PASSWORD='temporary-restore-password'
+export BACKUP_S3_BUCKET=offsite-backups
+export BACKUP_OBJECT=postgres/task_scheduler-YYYYMMDDTHHMMSSZ.dump.age
+export BACKUP_FILE=/secure/path/task_scheduler-YYYYMMDDTHHMMSSZ.dump.age
+aws s3 cp "s3://${BACKUP_S3_BUCKET}/${BACKUP_OBJECT}" "$BACKUP_FILE"
+
+RESTORE_CONTAINER="task-scheduler-restore-test-$$"
+trap 'docker rm -f "$RESTORE_CONTAINER" >/dev/null 2>&1 || true' EXIT
+docker run -d --name "$RESTORE_CONTAINER" \
+  -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD="$RESTORE_POSTGRES_PASSWORD" \
+  postgres:16-alpine
+until docker exec "$RESTORE_CONTAINER" pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do
+  sleep 1
+done
+
+age --decrypt --identity /secure/path/backup-identity.txt "$BACKUP_FILE" |
+  docker exec -i "$RESTORE_CONTAINER" pg_restore \
+    --exit-on-error --no-owner --no-privileges \
+    -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+
+docker exec "$RESTORE_CONTAINER" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c '\dt' -c 'SELECT count(*) FROM jobs;'
+```
+
+For an S3-compatible endpoint, add `--endpoint-url "$BACKUP_S3_ENDPOINT"` to the download command. Use credentials with read access to the backup object on the restore machine. Confirm the expected tables and representative row counts before relying on a backup; the cleanup trap removes the temporary container on success or failure. Run this restore check periodically with a recent backup.
 
 ---
 
